@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Belay's plain-copy installer: puts the four skills in ~/.claude/skills and
 # the compaction hooks in ~/.claude/belay/hooks, for setups that skip the
-# plugin marketplace route.
+# plugin marketplace route. If CLAUDE_CONFIG_DIR is set, everything goes
+# there instead of ~/.claude.
 # Prefer the plugin install (see README). Don't use both on one machine,
 # or every skill and hook registers twice.
 # Keep it bash 3.2 compatible (stock macOS).
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEST="${HOME}/.claude/skills"
+CONFIG="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
+DEST="${CONFIG}/skills"
 mkdir -p "$DEST"
 
 echo "Installing Belay's four skills to ${DEST}"
@@ -23,12 +25,12 @@ done
 # The compaction hooks. Belay's entries in settings.json are the ones whose
 # command points at this script, so a re-run replaces them instead of
 # adding a second set.
-HOOKS_DIR="${HOME}/.claude/belay/hooks"
+HOOKS_DIR="${CONFIG}/belay/hooks"
 HOOK_SCRIPT="${HOOKS_DIR}/run-hook.sh"
-SETTINGS="${HOME}/.claude/settings.json"
+SETTINGS="${CONFIG}/settings.json"
 
 echo
-mkdir -p "${HOME}/.claude/belay"
+mkdir -p "${CONFIG}/belay"
 rm -rf "${HOOKS_DIR:?}"
 cp -r "${SRC}/plugin/hooks" "$HOOKS_DIR"
 chmod +x "$HOOK_SCRIPT"
@@ -48,15 +50,15 @@ print_hook_snippet() {
   "hooks": {
     "SessionStart": [
       { "matcher": "startup|clear|compact",
-        "hooks": [{ "type": "command", "command": "bash \"${HOOK_SCRIPT}\" instructions" }] },
+        "hooks": [{ "type": "command", "command": "bash \"${HOOK_SCRIPT}\" instructions", "timeout": 30 }] },
       { "matcher": "compact",
-        "hooks": [{ "type": "command", "command": "bash \"${HOOK_SCRIPT}\" restore" }] }
+        "hooks": [{ "type": "command", "command": "bash \"${HOOK_SCRIPT}\" restore", "timeout": 30 }] }
     ],
     "PreCompact": [
-      { "hooks": [{ "type": "command", "command": "bash \"${HOOK_SCRIPT}\" instructions" }] }
+      { "hooks": [{ "type": "command", "command": "bash \"${HOOK_SCRIPT}\" instructions", "timeout": 30 }] }
     ],
     "PostCompact": [
-      { "hooks": [{ "type": "command", "command": "bash \"${HOOK_SCRIPT}\" save" }] }
+      { "hooks": [{ "type": "command", "command": "bash \"${HOOK_SCRIPT}\" save", "timeout": 30 }] }
     ]
   }
 }
@@ -76,8 +78,10 @@ path, script = sys.argv[1], sys.argv[2]
 
 
 def entry(mode, matcher=None):
+    # handoff.py caps its own git work at about 5 seconds.
     group = {"hooks": [{"type": "command",
-                        "command": 'bash "%s" %s' % (script, mode)}]}
+                        "command": 'bash "%s" %s' % (script, mode),
+                        "timeout": 30}]}
     if matcher:
         group = dict([("matcher", matcher)] + list(group.items()))
     return group
@@ -90,11 +94,27 @@ ours = {
     "PostCompact": [entry("save")],
 }
 
+# Write through a symlink (stow, home-manager) instead of replacing it.
+shown = path
+path = os.path.realpath(path)
+
+
+def give_up(verb, err):
+    print("  \u2022 I couldn't %s %s (%s), so I left it alone."
+          % (verb, shown, getattr(err, "strerror", None) or err))
+    sys.exit(4)
+
+
 old = None
+mode = 0o644
 settings = {}
 if os.path.exists(path):
-    with open(path, encoding="utf-8") as f:
-        old = f.read()
+    try:
+        mode = os.stat(path).st_mode & 0o777
+        with open(path, encoding="utf-8") as f:
+            old = f.read()
+    except (OSError, UnicodeDecodeError) as err:
+        give_up("read", err)
     try:
         settings = json.loads(old) if old.strip() else {}
     except ValueError:
@@ -127,28 +147,46 @@ for event, groups in ours.items():
 new = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
 if new == old:
     sys.exit(3)
-if old is not None:
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    backup = "%s.bak-belay-%s" % (path, stamp)
-    n = 1
-    while os.path.exists(backup):
-        n += 1
-        backup = "%s.bak-belay-%s-%d" % (path, stamp, n)
-    with open(backup, "w", encoding="utf-8") as f:
-        f.write(old)
+tmp = backup = None
+try:
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings-")
+    os.fchmod(fd, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(new)
+    if old is not None:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        backup = "%s.bak-belay-%s" % (path, stamp)
+        n = 1
+        while os.path.exists(backup):
+            n += 1
+            backup = "%s.bak-belay-%s-%d" % (path, stamp, n)
+        # Settings can hold keys under "env", so the backup gets the
+        # original's mode from the start, never the umask's.
+        fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(old)
+    os.replace(tmp, path)
+except OSError as err:
+    # Leave nothing behind: a stray backup would look like a real one.
+    for leftover in (tmp, backup):
+        if leftover:
+            try:
+                os.unlink(leftover)
+            except OSError:
+                pass
+    give_up("write", err)
+if backup:
     print("    backup of the old file: " + backup)
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings-")
-with os.fdopen(fd, "w", encoding="utf-8") as f:
-    f.write(new)
-if old is not None:
-    os.chmod(tmp, os.stat(path).st_mode & 0o777)
-else:
-    os.chmod(tmp, 0o644)
-os.replace(tmp, path)
 MERGE
   case "$merge_status" in
     0) echo "  ✓ registered the hooks in ${SETTINGS}" ;;
     3) echo "  ✓ hooks already registered in ${SETTINGS}" ;;
+    4)
+      echo "    Merge this into it yourself to turn the hooks on:"
+      echo
+      print_hook_snippet
+      ;;
     *)
       echo "  • ${SETTINGS} isn't JSON I can safely edit, so I left it alone."
       echo "    Merge this into it yourself to turn the hooks on:"
@@ -166,7 +204,7 @@ fi
 
 # The global CLAUDE.md makes Belay instruction-strength in every session.
 # Never overwrite an existing one. That file is yours.
-GLOBAL_MD="${HOME}/.claude/CLAUDE.md"
+GLOBAL_MD="${CONFIG}/CLAUDE.md"
 echo
 if [ ! -f "$GLOBAL_MD" ]; then
   cp "${SRC}/templates/CLAUDE.md" "$GLOBAL_MD"

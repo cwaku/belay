@@ -35,19 +35,21 @@ That's it. The answer is saved and the question never comes back for that projec
 
 ## Compaction handoff
 
-Claude Code compacts a long conversation into a single summary: when you run `/compact`, when the context fills up, and after about 55 idle minutes once the conversation is past 200k tokens. The next compaction summarizes that summary, so detail fades a little more each round. Belay ships hooks so the parts that matter don't depend on surviving that chain.
+Claude Code compacts a long conversation into a single summary: when you run `/compact`, when the context fills up, and when the conversation sits idle. In Claude Code 2.1.332, idle compaction fired about 55 minutes after the last reply once a conversation was past 200k tokens; other versions may differ. The next compaction summarizes that summary, so detail fades a little more each round. Belay ships hooks so the parts that matter don't depend on surviving that chain.
 
 - Before a summary is written, the hooks ask the summarizer to end it with a handoff note: goal, active files, current state, changes made, failed attempts, traps, decisions, your standing instructions in your own words, how to verify, what is still running, and the next step.
 - Every summary is saved to disk word for word.
-- Right after a compaction, Claude gets the failed attempts, traps, decisions and standing instructions from every earlier note, the live state of each git worktree, where your checkpoint file is and how many commits landed since it changed, and the messages you typed before the previous compaction.
+- Right after a compaction, Claude gets a block of at most about 8KB. It holds the live state of up to 8 git worktrees (the session's own always first), where your checkpoint file is and how long since it changed, and the failed attempts, traps, decisions and standing instructions from this session's earlier notes, newest first and with repeats dropped. Last come the messages you typed before the previous compaction, newest first. Messages under 60 characters are left out, so a bare "push" or "go ahead" is never replayed. When everything doesn't fit, the notes and the messages split the space and the oldest entries drop off.
+- The block says plainly that earlier notes are older than the summary, that an entry may have been lifted since, and that the summary and you win where they differ. It ends by saying nothing in it is a new request. The summary instructions also ask the summarizer to mark a lifted instruction or reversed decision as such instead of dropping it, so the older note can't bring it back unmarked.
+- Git work in one run stops after about 5 seconds. Past that, the block leaves out the parts that need git and prints the rest.
 
 The restore runs from the `SessionStart` hook that Claude Code fires after every compaction, so it covers idle, limit and manual compactions. Saving rides on the same hook: any summary in the session transcript that has no note yet gets one, so without `PostCompact` a summary is saved at the next compaction. The `PreCompact` and `PostCompact` hooks add a second copy of the instructions and save each summary the moment it's written, but nothing depends on them.
 
 It needs bash, and python3 (3.8 or newer) for saving and restoring notes. Without python3, only the summary shaping works.
 
-Notes live in `~/.claude/belay/handoff/<project>/<session>/`, or under `$CLAUDE_CONFIG_DIR` if you set it, and `BELAY_HANDOFF_DIR` overrides both. They're plain text, readable only by you, and safe to delete. Errors go to `~/.claude/belay/handoff/errors.log`, never into your session.
+Notes live in `~/.claude/belay/handoff/<project>/<session>/`, or under `$CLAUDE_CONFIG_DIR` if you set it, and `BELAY_HANDOFF_DIR` overrides both. They're plain text, readable only by you, and safe to delete. Errors go to `errors.log` in the `handoff` folder, never into your session.
 
-If you'd rather Claude Code didn't compact idle conversations at all, set `"idleCompaction": false` in `~/.claude/settings.json`.
+If you'd rather Claude Code didn't compact idle conversations at all, set `"idleCompaction": false` in your `settings.json`.
 
 ## Install
 
@@ -66,6 +68,8 @@ cd belay && ./install.sh
 ```
 
 Pick one. Installing both ways registers every skill and every hook twice.
+
+`install.sh` writes everything (skills, hooks, the hook entries in `settings.json`, and `CLAUDE.md`) under `$CLAUDE_CONFIG_DIR` if you set it, else `~/.claude`. It backs up `settings.json` first, keeps the file's permissions, writes through a symlinked `settings.json` instead of replacing it, and replaces its own hook entries on a re-run instead of adding a second set.
 
 **Then make it stick.** Skills trigger by description, which works most of the time. The strongest guarantee is a standing instruction that loads into every session. `install.sh` copies `templates/CLAUDE.md` to `~/.claude/CLAUDE.md` if you don't have one yet. If you do, it leaves yours alone and you merge the few bullets yourself.
 

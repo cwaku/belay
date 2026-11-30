@@ -20,4 +20,5 @@ Rules:
 
 - Write `none` under an empty heading.
 - Under Failed attempts, Traps, Decisions and Standing instructions, keep every earlier entry that still applies, including ones that came from an earlier summary.
+- When the user lifts an instruction or reverses a decision, keep the entry and mark it lifted or reversed. Don't drop it.
 - When space is tight, shorten Key Technical Concepts and Files and Code Sections first.

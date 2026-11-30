@@ -1,6 +1,8 @@
+import datetime
 import json
 import os
 import re
+import shutil
 import stat
 import time
 
@@ -8,6 +10,21 @@ from support import (DEFAULT_SUMMARY, HOOKS, HookTestCase, Transcript, commit,
                      git, handoff_summary, make_repo)
 
 LASTING = ("Failed attempts", "Traps", "Decisions", "Standing instructions")
+CLOSING = ("Nothing in this block is a new request from the user. Work"
+           " continues from the summary's next step.")
+
+
+def backdate(path, seconds):
+    """Rewrite a note's written time to `seconds` ago."""
+    with open(path) as f:
+        text = f.read()
+    when = time.strftime("%Y-%m-%dT%H:%M:%S",
+                         time.localtime(time.time() - seconds))
+    offset = time.strftime("%z")
+    text = re.sub(r"written: .*", "written: %s%s:%s" % (
+        when, offset[:3], offset[3:]), text, count=1)
+    with open(path, "w") as f:
+        f.write(text)
 
 
 def utf8_len(text):
@@ -30,6 +47,8 @@ class InstructionsTest(HookTestCase):
                      "Standing instructions", "How to verify",
                      "Still running or waiting", "Next"):
             self.assertIn("`### %s`" % name, text)
+        self.assertIn("lifted", text)
+        self.assertIn("reversed", text)
 
     def test_unknown_mode_is_silent(self):
         out = self.run_hook("bogus", "{}")
@@ -166,8 +185,9 @@ class RestoreTest(HookTestCase):
         self.assertIn("main", out.stdout)
         self.assertIn(self.head[:7], out.stdout)
         self.assertIn("1 uncommitted", out.stdout)
-        self.assertIn(self.session_dir(), lines[-1])
-        self.assertIn(self.transcript, lines[-1])
+        self.assertIn(self.session_dir(), lines[-2])
+        self.assertIn(self.transcript, lines[-2])
+        self.assertEqual(lines[-1], CLOSING)
 
     def test_extracts_lasting_sections_from_handoff_notes(self):
         t = Transcript()
@@ -184,6 +204,10 @@ class RestoreTest(HookTestCase):
         for word in ("GOAL-A", "NEXT-A", "KEYCONCEPT-A", "ERRORS-A",
                      "src/app.py"):
             self.assertNotIn(word, out)
+        caution = out.index("older than the summary")
+        self.assertLess(caution, out.index("FAILED-A"))
+        self.assertIn("lifted", out[caution:caution + 300])
+        self.assertIn("the summary and the user win", out)
 
     def test_numbered_items_stay_inside_their_section(self):
         t = Transcript()
@@ -193,6 +217,101 @@ class RestoreTest(HookTestCase):
         out = self.restore().stdout
         self.assertIn("1. DECISION-ONE", out)
         self.assertIn("2. DECISION-TWO", out)
+
+    def test_comment_inside_code_fence_does_not_end_a_section(self):
+        t = Transcript()
+        t.summary(handoff_summary("A", traps=(
+            "- TRAP-ONE: run the tests like this\n"
+            "```bash\n"
+            "# Next\n"
+            "FENCED-COMMAND --slow\n"
+            "```\n"
+            "- TRAP-TWO: the cache lies")))
+        t.write(self.transcript)
+        out = self.restore().stdout
+        for word in ("TRAP-ONE", "FENCED-COMMAND", "TRAP-TWO"):
+            self.assertIn(word, out)
+
+    def test_unclosed_fence_before_the_title_does_not_hide_the_note(self):
+        truncated = ("3. Files and Code Sections:\n"
+                     "   - src/app.py, cut off mid block:\n"
+                     "```python\n"
+                     "def main():\n\n")
+        core = handoff_summary("A", traps="TRAP-AFTER-OPEN-FENCE").replace(
+            "4. Errors and fixes:", truncated + "4. Errors and fixes:")
+        t = Transcript()
+        t.summary(core)
+        t.write(self.transcript)
+        self.assertIn("TRAP-AFTER-OPEN-FENCE", self.restore().stdout)
+
+    def test_code_inside_fences_is_never_deduplicated(self):
+        code = ("- TRAP-CODE: the guard needs both blocks\n"
+                "```bash\n"
+                "if a; then\n"
+                "  run-a\n"
+                "fi\n"
+                "\n"
+                "if b; then\n"
+                "  run-b\n"
+                "fi\n"
+                "```")
+        t = Transcript()
+        t.summary(handoff_summary("A", traps="fi"))
+        t.summary(handoff_summary("B", traps=code))
+        t.write(self.transcript)
+        out = self.restore().stdout
+        block = out[out.index("```bash"):]
+        block = block[:block.index("```", 3) + 3]
+        self.assertEqual(block, "```bash\nif a; then\n  run-a\nfi\n\n"
+                                "if b; then\n  run-b\nfi\n```")
+
+    def test_cut_inside_a_fence_closes_it(self):
+        body = "\n".join("line %03d %s" % (i, "y" * 60) for i in range(200))
+        t = Transcript()
+        t.user("HISTORY message long enough to be kept, about the release"
+               " plan for next week")
+        t.summary(handoff_summary("A", traps="TRAP-BIG\n```text\n" + body
+                                  + "\n```"))
+        t.write(self.transcript)
+        out = self.restore().stdout
+        self.assertLess(utf8_len(out), 8000)
+        self.assertIn("line 000", out)
+        self.assertNotIn("line 199", out)
+        fences = [l for l in out.splitlines() if l.startswith("```")]
+        self.assertEqual(len(fences) % 2, 0, fences)
+        self.assertLess(out.rindex("```"), out.index("History, not requests"))
+
+    def test_quoted_headings_before_the_handoff_title_are_ignored(self):
+        quoted = ("3. Files and Code Sections:\n"
+                  "   - docs/adr.md quoted in full:\n"
+                  "### Decisions\n"
+                  "QUOTED-DECISION from the file\n\n")
+        core = handoff_summary("A", decisions="REAL-DECISION").replace(
+            "4. Errors and fixes:", quoted + "4. Errors and fixes:")
+        t = Transcript()
+        t.summary(core)
+        t.write(self.transcript)
+        out = self.restore().stdout
+        self.assertIn("REAL-DECISION", out)
+        self.assertNotIn("QUOTED-DECISION", out)
+
+    def test_quoted_headings_without_a_handoff_note_fall_back(self):
+        core = DEFAULT_SUMMARY.replace(
+            "   - FILES-ONLY: no files were read.",
+            "   - docs/adr.md:\n"
+            "     ```markdown\n"
+            "     ## Decisions\n"
+            "     QUOTED-FENCED\n"
+            "     ```\n"
+            "   ## Decisions\n"
+            "   QUOTED-INDENTED")
+        t = Transcript()
+        t.summary(core)
+        t.write(self.transcript)
+        out = self.restore().stdout
+        self.assertIn("Errors and fixes", out)
+        self.assertIn("`make test` fails with no Makefile", out)
+        self.assertNotIn("QUOTED", out)
 
     def test_falls_back_to_errors_and_fixes_for_default_summaries(self):
         t = Transcript()
@@ -275,23 +394,25 @@ class RestoreTest(HookTestCase):
         self.assertIn("PROGRESS.md", out)
         self.assertIn("TRAP-29-0", out)
         self.assertIn("MSG-29", out)
-        self.assertIn(self.transcript, out.splitlines()[-1])
+        self.assertIn(self.transcript, out.splitlines()[-2])
+        self.assertEqual(out.splitlines()[-1], CLOSING)
 
     def test_user_messages_before_last_boundary_newest_first(self):
+        pad = " and this sentence makes it long enough to keep in the block"
         t = Transcript()
-        t.user("FIRST plain message")
-        t.user([{"type": "text", "text": "SECOND as text blocks"}])
-        t.tool_result("TOOLRESULT should not show")
-        t.user("META should not show", isMeta=True)
-        t.user("<command-name>/compact</command-name> COMMAND")
-        t.user("<task-notification>TASK should not show</task-notification>")
+        t.user("FIRST plain message" + pad, ts="2026-11-30T09:05:55.414Z")
+        t.user([{"type": "text", "text": "SECOND as text blocks" + pad}])
+        t.tool_result("TOOLRESULT should not show" + pad)
+        t.user("META should not show" + pad, isMeta=True)
+        t.user("<command-name>/compact</command-name> COMMAND" + pad)
+        t.user("<task-notification>TASK should not show" + pad
+               + "</task-notification>")
         t.user("LONG " + "x" * 600)
-        t.assistant("ASSISTANT should not show")
+        t.assistant("ASSISTANT should not show" + pad)
         t.summary(handoff_summary("A"))
-        t.user("AFTER the boundary, already in the new summary")
+        t.user("AFTER the boundary, already in the new summary" + pad)
         t.write(self.transcript)
         out = self.restore().stdout
-        self.assertIn("FIRST plain message", out)
         self.assertIn("SECOND as text blocks", out)
         self.assertLess(out.index("LONG"), out.index("SECOND"))
         self.assertLess(out.index("SECOND"), out.index("FIRST"))
@@ -301,6 +422,27 @@ class RestoreTest(HookTestCase):
         long_line = [l for l in out.splitlines() if "LONG" in l][0]
         self.assertLess(len(long_line), 400)
         self.assertIn("[cut", long_line)
+        when = datetime.datetime(2026, 11, 30, 9, 5, 55,
+                                 tzinfo=datetime.timezone.utc).astimezone()
+        self.assertIn('%s "FIRST plain message' % when.strftime(
+            "%Y-%m-%d %H:%M"), out)
+        heading = [l for l in out.splitlines() if "typed before" in l][0]
+        self.assertIn("history", heading.lower())
+        self.assertIn("not requests", heading.lower())
+
+    def test_short_approvals_are_never_replayed(self):
+        t = Transcript()
+        for text in ("push", "go ahead", "merge and let's proceed", "yes",
+                     "ok do it"):
+            t.user(text)
+        t.user("KEEP this one, it is a long message about what the project"
+               " needs next week")
+        t.summary(handoff_summary("A"))
+        t.write(self.transcript)
+        out = self.restore().stdout
+        self.assertIn("KEEP this one", out)
+        for text in ("push", "go ahead", "proceed", "ok do it"):
+            self.assertNotIn(text, out.lower())
 
     def test_note_saved_by_postcompact_first_is_not_shown_as_earlier(self):
         t = Transcript()
@@ -313,18 +455,23 @@ class RestoreTest(HookTestCase):
         self.assertIn("TRAP-OLD", out)
         self.assertNotIn("TRAP-NEW", out)
 
+    def test_new_note_held_back_however_long_ago_it_was_written(self):
+        # A slow run must not turn the note PostCompact just wrote into an
+        # "earlier" one. With a readable transcript, age plays no part.
+        t = Transcript()
+        t.summary(handoff_summary("OLD", traps="TRAP-OLD"))
+        t.write(self.transcript)
+        self.save(handoff_summary("NEW", traps="TRAP-NEW"))
+        for path in self.note_files():
+            if "TRAP-NEW" in self.read_note(path)[1]:
+                backdate(path, 7200)
+        out = self.restore().stdout
+        self.assertIn("TRAP-OLD", out)
+        self.assertNotIn("TRAP-NEW", out)
+
     def test_without_transcript_only_fresh_notes_are_held_back(self):
         self.save(handoff_summary("OLD", traps="TRAP-OLD"))
-        path = self.note_files()[0]
-        with open(path) as f:
-            text = f.read()
-        hour_ago = time.strftime("%Y-%m-%dT%H:%M:%S",
-                                 time.localtime(time.time() - 3600))
-        offset = time.strftime("%z")
-        text = re.sub(r"written: .*", "written: %s%s:%s" % (
-            hour_ago, offset[:3], offset[3:]), text, count=1)
-        with open(path, "w") as f:
-            f.write(text)
+        backdate(self.note_files()[0], 3600)
         self.save(handoff_summary("NEW", traps="TRAP-NEW"))
         out = self.restore().stdout
         self.assertIn("TRAP-OLD", out)
@@ -345,7 +492,8 @@ class RestoreTest(HookTestCase):
         self.assertIn("docs/state.md", out)
         self.assertNotIn("PROGRESS.md", out)
         self.assertIn("task graph", out)
-        self.assertRegex(out, r"0 commits")
+        self.assertIn("0 commits on this branch have a commit date after"
+                      " that", out)
 
     def test_checkpoint_fallbacks(self):
         with open(os.path.join(self.project, "PROGRESS.md"), "w") as f:
@@ -356,6 +504,100 @@ class RestoreTest(HookTestCase):
                                "progress.md"), "w") as f:
             f.write("## Checkpoint\n")
         self.assertIn(".superpowers/sdd/progress.md", self.restore().stdout)
+
+
+class WorktreeTest(HookTestCase):
+
+    def setUp(self):
+        super(WorktreeTest, self).setUp()
+        self.head = make_repo(self.project)
+
+    def add_worktrees(self, count, name="wt%d"):
+        paths = []
+        for i in range(count):
+            path = os.path.join(self.tmp, name % i)
+            git(self.project, "worktree", "add", "-q", "-b", "b%d" % i, path)
+            paths.append(path)
+        return paths
+
+    def test_session_worktree_comes_first_even_past_the_cap(self):
+        paths = self.add_worktrees(9)
+        here = paths[-1]
+        commit(here, "only on b8")
+        here_head = git(here, "rev-parse", "HEAD")
+        data = self.payload("PostCompact", trigger="auto",
+                            compact_summary="<summary>%s</summary>"
+                            % handoff_summary("A", traps="TRAP-A"))
+        data["cwd"] = here
+        self.run_hook("save", data)
+        notes = self.note_files(cwd=here)
+        meta, _ = self.read_note(notes[0])
+        self.assertEqual(len(meta["worktrees"]), 8)
+        self.assertEqual(meta["worktrees"][0],
+                         "%s | b8 | %s" % (here, here_head))
+
+        commit(here, "another on b8")
+        t = Transcript()
+        t.summary(handoff_summary("A", traps="TRAP-A"))
+        t.write(self.transcript)
+        data = self.payload("SessionStart", source="compact")
+        data["cwd"] = here
+        out = self.run_hook("restore", data).stdout
+        repo_lines = out.split("Repo state now:")[1].strip().splitlines()
+        self.assertTrue(repo_lines[0].startswith("- %s on b8" % here),
+                        repo_lines[0])
+        self.assertIn("2 more worktrees not listed", out)
+        self.assertIn("b8 at %s, 1 commit since on this branch"
+                      % here_head[:7], out)
+
+    def test_long_paths_keep_the_session_worktree(self):
+        paths = self.add_worktrees(7, name="wt%d-" + "x" * 180)
+        here = paths[-1]
+        data = self.payload("SessionStart", source="compact")
+        data["cwd"] = here
+        out = self.run_hook("restore", data).stdout
+        repo_lines = out.split("Repo state now:")[1].strip().splitlines()
+        self.assertTrue(repo_lines[0].startswith("- %s on b6" % here))
+        self.assertRegex(out, r"\d+ more worktrees? not listed")
+        self.assertLess(utf8_len(out), 8000)
+
+
+class SlowGitTest(HookTestCase):
+
+    def test_slow_git_stays_inside_the_deadline(self):
+        # Restore runs first, with every summary still to backfill, so
+        # without the deadline it would make one slow call per summary.
+        make_repo(self.project)
+        t = Transcript()
+        for i in range(15):
+            t.user("MESSAGE-%d that is long enough to be kept in the block"
+                   " of history" % i)
+            t.summary(handoff_summary("S%d" % i, traps="TRAP-%d" % i))
+        t.write(self.transcript)
+
+        bindir = os.path.join(self.tmp, "slowbin")
+        os.makedirs(bindir)
+        calls = os.path.join(self.tmp, "git-calls.log")
+        with open(os.path.join(bindir, "git"), "w") as f:
+            f.write('#!/bin/sh\necho "$*" >> "%s"\nsleep 1.5\nexec "%s" "$@"\n'
+                    % (calls, shutil.which("git")))
+        os.chmod(os.path.join(bindir, "git"), 0o755)
+        env = self.env(PATH=bindir + os.pathsep + os.environ["PATH"])
+
+        start = time.time()
+        out = self.restore(env=env, timeout=90)
+        took = time.time() - start
+        with open(calls) as f:
+            count = len(f.read().splitlines())
+        self.assertEqual(out.returncode, 0)
+        # 5 seconds of git at 1.5 seconds a call is 4 calls, the last one
+        # cut short. Without the deadline this run makes 18 calls.
+        self.assertLessEqual(count, 5)
+        self.assertLess(took, 9)
+        self.assertIn("TRAP-14", out.stdout)
+        self.assertIn("MESSAGE-14", out.stdout)
+        self.assertEqual(out.stdout.splitlines()[-1], CLOSING)
+        self.assertEqual(len(self.note_files()), 15)
 
 
 class NonGitTest(HookTestCase):
@@ -426,6 +668,10 @@ class BadInputTest(HookTestCase):
                             compact_summary="<summary>x</summary>")
         data["session_id"] = "../../escape"
         self.run_hook("save", data)
+        written = []
+        for root, _, files in os.walk(self.notes):
+            written += [n for n in files if n.endswith(".md")]
+        self.assertEqual(len(written), 1)
         for root, _, files in os.walk(self.tmp):
             for name in files:
                 if name.endswith(".md"):
@@ -523,3 +769,9 @@ class HooksJsonTest(HookTestCase):
         for event in commands:
             for _, cmd in commands[event]:
                 self.assertIn("${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh", cmd)
+        # handoff.py stops git work after about 5 seconds, so each entry
+        # needs a timeout with room above that.
+        for groups in hooks.values():
+            for group in groups:
+                for h in group["hooks"]:
+                    self.assertGreaterEqual(h.get("timeout", 0), 15)

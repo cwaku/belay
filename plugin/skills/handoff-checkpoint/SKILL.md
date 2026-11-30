@@ -41,7 +41,7 @@ Priority order:
 
 ## After a compaction
 
-Belay's compaction hooks print a block right after Claude Code compacts a conversation. It holds the failed attempts, traps, decisions and standing instructions from earlier summaries, each worktree's branch, HEAD and uncommitted count, this checkpoint's path with how long since it changed and how many commits landed since, and the user's messages from before the previous compaction.
+Belay's compaction hooks print a block of at most about 8KB right after Claude Code compacts a conversation. It holds the branch, HEAD and uncommitted count of up to 8 worktrees (the session's own first), this checkpoint's path with how long since it changed and how many commits on the branch have a later commit date, the failed attempts, traps, decisions and standing instructions from this session's earlier summaries (newest first, as many as fit), and the user's longer messages from before the previous compaction, marked as history. Earlier notes can hold an instruction the user has since lifted: where they differ from the summary or the user, the summary and the user win.
 
 The checkpoint is still the task graph. Use the block and the summary to fill in what happened after the checkpoint was written: on anything newer than the checkpoint, the summary wins.
 

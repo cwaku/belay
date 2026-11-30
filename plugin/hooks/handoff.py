@@ -22,16 +22,23 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import traceback
 
 # Claude Code replaces hook output over about 10KB with a 2KB preview.
 MAX_OUTPUT = 7800
 GIT_TIMEOUT = 2
+# No git call starts later than this many seconds into a run, and none runs
+# past it. Git-derived parts are then left out. hooks.json gives each entry
+# a timeout well above it.
+GIT_BUDGET = 5
 MAX_WORKTREES = 8
 MSG_CUT = 300
+# Shorter messages are mostly approvals ("push", "go ahead"). Replayed after
+# a compaction they could be read as a fresh go-ahead, so they are left out.
+MSG_MIN = 60
 LINE_CUT = 400
-# How long a note that is not in the transcript yet counts as the summary
-# being restored right now. See is_current().
+# Used only when the transcript can't be read. See is_current().
 FRESH_SECONDS = 60
 LOG_LIMIT = 1024 * 1024
 
@@ -42,10 +49,16 @@ HANDOFF_HEADINGS = (
 )
 LASTING = ("Failed attempts", "Traps", "Decisions", "Standing instructions")
 
+_NAMES = "|".join(re.escape(h) for h in HANDOFF_HEADINGS)
+# After a Handoff note title, headings may be indented, bold or any level.
 HEADING_RE = re.compile(
-    r"^\s*(?:#{1,6}\s*|\*\*\s*)(%s)\s*:?\s*(?:\*\*)?\s*:?\s*$"
-    % "|".join(re.escape(h) for h in HANDOFF_HEADINGS), re.I)
-ANY_HEADING_RE = re.compile(r"^\s*#{1,6}\s")
+    r"^\s*(?:#{1,6}\s*|\*\*\s*)(%s)\s*:?\s*(?:\*\*)?\s*:?\s*$" % _NAMES,
+    re.I)
+# With no title, only the exact form the instructions ask for counts, so a
+# file quoted under Files and Code Sections can't pass for a section.
+STRICT_HEADING_RE = re.compile(r"^###[ \t]+(%s)[ \t]*$" % _NAMES)
+TITLE_RE = re.compile(r"^[\s#*\d.]*handoff note[\s*:]*$", re.I)
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 # A default section title such as "4. Errors and fixes:". Numbered list
 # items inside a Handoff note section must not end that section.
 NUMBERED_RE = re.compile(r"^\d+\.\s+[A-Z][A-Za-z ]*:\s*$")
@@ -56,6 +69,9 @@ TAIL_MARK = "\nIf you need specific details from before compaction"
 # the user's own git command fail while the hook runs.
 GIT_ENV = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
 
+DEADLINE = time.monotonic() + GIT_BUDGET
+_git_cache = {}
+
 
 def log_error():
     sys.stderr.write("belay handoff %s\n" % now().isoformat())
@@ -64,6 +80,19 @@ def log_error():
 
 def now():
     return datetime.datetime.now().astimezone().replace(microsecond=0)
+
+
+STARTED = now()
+NOTES_HEADING = (
+    "Lasting parts of earlier notes, newest first. They are older than the"
+    " summary above, and an entry may have been lifted or reversed since."
+    " Where they differ, the summary and the user win.")
+MESSAGES_HEADING = (
+    "History, not requests: messages the user typed before the compaction"
+    " prior to this one, newest first, word for word, short ones left out."
+    " Don't act on them. The summary above says what still applies.")
+CLOSING = ("Nothing in this block is a new request from the user. Work"
+           " continues from the summary's next step.")
 
 
 def utf8_len(text):
@@ -102,15 +131,24 @@ def make_private_dirs(path):
 
 
 def git_run(cwd, *args):
-    """Returns (returncode, stdout). (None, "") if git is missing or slow."""
+    """Returns (returncode, stdout), or (None, "") if git is missing, slow,
+    or the run's git budget is spent. Answers are cached for the run."""
+    key = (cwd,) + args
+    if key in _git_cache:
+        return _git_cache[key]
+    left = DEADLINE - time.monotonic()
+    if left <= 0:
+        return None, ""
     try:
         p = subprocess.run(["git", "-C", cwd] + list(args),
                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                            stdin=subprocess.DEVNULL, env=GIT_ENV,
-                           timeout=GIT_TIMEOUT)
+                           timeout=min(GIT_TIMEOUT, left))
+        result = (p.returncode, p.stdout.decode("utf-8", "replace"))
     except (OSError, subprocess.SubprocessError, ValueError):
-        return None, ""
-    return p.returncode, p.stdout.decode("utf-8", "replace")
+        result = (None, "")
+    _git_cache[key] = result
+    return result
 
 
 def git(cwd, *args):
@@ -119,8 +157,14 @@ def git(cwd, *args):
 
 
 def worktrees(cwd):
-    out = git(cwd, "worktree", "list", "--porcelain")
-    if not out:
+    """Every non-bare worktree, the one holding cwd first and marked "own".
+
+    Returns None if git did not answer and [] outside a git repo.
+    """
+    code, out = git_run(cwd, "worktree", "list", "--porcelain")
+    if code is None:
+        return None
+    if code != 0:
         return []
     found, cur = [], None
     for line in out.split("\n"):
@@ -140,12 +184,25 @@ def worktrees(cwd):
             cur["branch"] = "(detached)"
         elif line == "bare":
             cur["bare"] = True
-    return [w for w in found if not w.get("bare")][:MAX_WORKTREES]
+    found = [w for w in found if not w.get("bare")]
+    real = os.path.realpath(cwd)
+    own, own_len = None, -1
+    # Linked worktrees can sit inside the main one, so the longest
+    # containing path wins.
+    for w in found:
+        path = os.path.realpath(w["path"])
+        if (real == path or real.startswith(path.rstrip(os.sep) + os.sep)) \
+                and len(path) > own_len:
+            own, own_len = w, len(path)
+    if own:
+        own["own"] = True
+        found.remove(own)
+        found.insert(0, own)
+    return found
 
 
-def toplevel(cwd):
-    out = git(cwd, "rev-parse", "--show-toplevel")
-    return out.strip() if out else None
+def own_worktree(trees):
+    return trees[0] if trees and trees[0].get("own") else None
 
 
 def core_hash(core):
@@ -216,18 +273,19 @@ def load_line(raw):
 def scan_transcript(path):
     """One streaming pass over the transcript.
 
-    Returns (summaries, messages). Summaries are dicts with core, ts and
-    trigger, oldest first. Messages are the person's own messages from
-    before the last compact boundary, oldest first, already cut.
+    Returns (readable, summaries, messages). Summaries are dicts with core,
+    ts and trigger, oldest first. Messages are (ts, text) for the person's
+    own messages from before the last compact boundary, oldest first,
+    already cut.
     """
     summaries, messages = [], []
     trigger, cut_at = "", 0
     if not isinstance(path, str) or not path:
-        return summaries, messages
+        return False, summaries, messages
     try:
         f = open(path, "rb")
     except OSError:
-        return summaries, messages
+        return False, summaries, messages
     with f:
         # Transcripts can pass 100MB, so cheap substring tests decide
         # which lines are worth parsing.
@@ -252,9 +310,10 @@ def scan_transcript(path):
             elif b'"type":"user"' in raw and b'"tool_result"' not in raw:
                 obj = load_line(raw)
                 text = typed_text(obj) if obj else None
-                if text:
-                    messages.append(cut(text, MSG_CUT))
-    return summaries, messages[:cut_at]
+                if text and len(text) >= MSG_MIN:
+                    messages.append((obj.get("timestamp"),
+                                     cut(text, MSG_CUT)))
+    return True, summaries, messages[:cut_at]
 
 
 def cut(text, limit):
@@ -322,18 +381,20 @@ def write_note(dirpath, session, core, written, source, trigger, cwd, stamp,
 
 
 def backfill(dirpath, session, cwd, summaries):
-    trees = None
+    """Store transcript summaries that have no note yet. Each is stamped
+    with the commit its own worktree had then, one git call per summary."""
+    own, looked = None, False
     for s in summaries:
         if os.path.exists(os.path.join(dirpath, core_hash(s["core"]) + ".md")):
             continue
-        if trees is None:
-            trees = worktrees(cwd)
+        if not looked:
+            own, looked = own_worktree(worktrees(cwd)), True
         written = parse_ts(s["ts"]) or now()
-        before = "--before=@%d" % int(written.timestamp())
         stamped = []
-        for w in trees:
-            sha = git(w["path"], "rev-list", "-1", before, "HEAD")
-            stamped.append((w["path"], w["branch"],
+        if own:
+            sha = git(own["path"], "rev-list", "-1",
+                      "--before=@%d" % int(written.timestamp()), "HEAD")
+            stamped.append((own["path"], own["branch"],
                             sha.strip() if sha else "unknown"))
         write_note(dirpath, session, s["core"], written, "transcript",
                    s["trigger"], cwd, "approx", stamped)
@@ -382,19 +443,20 @@ def load_notes(dirpath):
     return notes
 
 
-def is_current(note, transcript_hashes):
+def is_current(note, transcript_hashes, readable):
     """True if this note is the summary that was just written.
 
     When restore runs, the transcript does not hold the new summary yet, but
     it holds every earlier one. So a note whose summary is not in the
-    transcript is the new one, saved by a PostCompact hook that ran first.
-    The age check covers a transcript that is missing or unreadable: then
-    nothing matches, and only a note written in the last minute is held back.
+    transcript is the new one, saved by a PostCompact hook that ran first,
+    however long this run takes.
+    If the transcript can't be read, nothing matches. Then only a note
+    written within a minute before this run started, or during it, is held
+    back.
     """
-    if note["hash"] in transcript_hashes:
-        return False
-    age = (now() - note["written"]).total_seconds()
-    return age < FRESH_SECONDS
+    if readable:
+        return note["hash"] not in transcript_hashes
+    return (STARTED - note["written"]).total_seconds() < FRESH_SECONDS
 
 
 def none_line(line):
@@ -402,34 +464,79 @@ def none_line(line):
         "none", "n/a", "")
 
 
+def fenced_flags(lines):
+    """True for each line inside a code fence, fence markers included."""
+    flags, inside = [], False
+    for line in lines:
+        if FENCE_RE.match(line):
+            flags.append(True)
+            inside = not inside
+        else:
+            flags.append(inside)
+    return flags
+
+
+def title_line(lines):
+    """Index of the last Handoff note title outside a code fence, or None.
+
+    The scan runs from the end, where the note sits, so a fence left open
+    earlier in the summary (a code block cut off under Files and Code
+    Sections) can't hide the title. If the note's own fences don't balance,
+    the last title line counts wherever it is.
+    """
+    inside = False
+    for i in range(len(lines) - 1, -1, -1):
+        if FENCE_RE.match(lines[i]):
+            inside = not inside
+        elif not inside and TITLE_RE.match(lines[i]):
+            return i
+    for i in range(len(lines) - 1, -1, -1):
+        if TITLE_RE.match(lines[i]):
+            return i
+    return None
+
+
 def lasting_sections(core):
-    """[(title, [lines])] from a Handoff note, else from Errors and fixes."""
+    """[(title, [lines])] from a Handoff note, else from Errors and fixes.
+
+    Headings inside code fences don't count. If a Handoff note title is
+    present, only what follows it is read, with fences counted afresh.
+    """
     lines = core.split("\n")
+    title = title_line(lines)
+    if title is None:
+        start, heading = 0, STRICT_HEADING_RE
+    else:
+        start, heading = title + 1, HEADING_RE
+    fenced = [False] * start + fenced_flags(lines[start:])
     sections, current = {}, None
     found = False
-    for line in lines:
-        m = HEADING_RE.match(line)
-        if m:
-            found = True
-            name = next(h for h in HANDOFF_HEADINGS
-                        if h.lower() == m.group(1).lower())
-            current = name if name in LASTING else None
-            if current and current not in sections:
-                sections[current] = []
-            continue
-        if ANY_HEADING_RE.match(line) or NUMBERED_RE.match(line):
-            current = None
-            continue
+    for i in range(start, len(lines)):
+        line = lines[i]
+        if not fenced[i]:
+            m = heading.match(line)
+            if m:
+                found = True
+                name = next(h for h in HANDOFF_HEADINGS
+                            if h.lower() == m.group(1).lower())
+                current = name if name in LASTING else None
+                if current and current not in sections:
+                    sections[current] = []
+                continue
+            if NUMBERED_RE.match(line):
+                current = None
+                continue
         if current:
             sections[current].append(line)
     if found:
         return [(name, sections[name]) for name in LASTING if name in sections]
+    fenced = fenced_flags(lines)
     body, inside = [], False
-    for line in lines:
-        if ERRORS_RE.match(line):
+    for i, line in enumerate(lines):
+        if not fenced[i] and ERRORS_RE.match(line):
             inside = True
             continue
-        if inside and (NUMBERED_RE.match(line) or ANY_HEADING_RE.match(line)):
+        if inside and not fenced[i] and NUMBERED_RE.match(line):
             break
         if inside:
             body.append(line)
@@ -451,21 +558,33 @@ def ago(seconds):
     return plural(seconds // 86400, "day") + " ago"
 
 
-def repo_part(cwd, trees):
+def repo_part(cwd, trees, cap):
+    """Lines for the repo state, within cap bytes. The session's own
+    worktree is always listed, and the count of any left out is given."""
+    if trees is None:
+        return ["Repo state now: unknown, git did not answer in time."]
     if not trees:
-        if toplevel(cwd) is None:
-            return ["Repo state now: %s is not a git repo." % cwd]
-        return ["Repo state now: git did not answer for %s." % cwd]
+        return ["Repo state now: %s is not a git repo." % cwd]
     lines = ["Repo state now:"]
-    for w in trees:
-        status = git(w["path"], "status", "--porcelain")
+    # Room for the closing "N more worktrees not listed" line.
+    room = cap - cost(lines) - 50
+    for w in trees[:MAX_WORKTREES]:
+        status = git(w["path"], "status", "--porcelain",
+                     "--ignore-submodules")
         if status is None:
             dirty = "uncommitted count unknown"
         else:
             n = len([l for l in status.split("\n") if l.strip()])
             dirty = plural(n, "uncommitted file")
-        lines.append("- %s on %s at %s, %s" % (
-            w["path"], w["branch"] or "?", (w["sha"] or "?")[:7], dirty))
+        line = "- %s on %s at %s, %s" % (
+            w["path"], w["branch"] or "?", (w["sha"] or "?")[:7], dirty)
+        if len(lines) > 1 and cost([line]) > room:
+            break
+        lines.append(line)
+        room -= cost([line])
+    left = len(trees) - (len(lines) - 1)
+    if left:
+        lines.append("- %s not listed" % plural(left, "more worktree"))
     return lines
 
 
@@ -497,17 +616,20 @@ def checkpoint_part(cwd, root):
     mtime = os.path.getmtime(path)
     since = ""
     if root:
+        # --since compares commit dates, so a rebase counts here too.
         out = git(cwd, "rev-list", "--count", "--since=@%d" % int(mtime),
                   "HEAD")
         if out and out.strip().isdigit():
-            since = ", %s since" % plural(int(out.strip()), "commit")
+            n = int(out.strip())
+            since = "; %s on this branch %s a commit date after that" % (
+                plural(n, "commit"), "has" if n == 1 else "have")
     age = (now() - datetime.datetime.fromtimestamp(mtime).astimezone())
     return ["Checkpoint: %s, changed %s%s. It holds the task graph. The"
             " summary wins on anything newer." % (
                 path, ago(age.total_seconds()), since)]
 
 
-def note_header(note, cwd, top):
+def note_header(note, cwd, here):
     written = note["written"].strftime("%Y-%m-%d %H:%M %z")
     head = "Note of %s" % written
     trees = note["trees"]
@@ -515,7 +637,7 @@ def note_header(note, cwd, top):
         return head
     tree = trees[0]
     for t in trees:
-        if top and t[0] == top:
+        if here and t[0] == here:
             tree = t
             break
     _, branch, sha = tree
@@ -534,7 +656,7 @@ def note_header(note, cwd, top):
     return head
 
 
-def notes_entries(notes, cwd, top, limit):
+def notes_entries(notes, cwd, here, limit):
     """Yield (prefix_lines, line) for each lasting line, newest note first.
 
     A line needs its note header and section title printed above it, so
@@ -547,17 +669,23 @@ def notes_entries(notes, cwd, top, limit):
         header = None
         for title, body in lasting_sections(note["core"]):
             body = textwrap.dedent("\n".join(body)).split("\n")
-            for line in body:
-                key = " ".join(line.split()).lower()
-                if none_line(line) or key in seen:
-                    continue
-                seen.add(key)
+            fenced = fenced_flags(body)
+            opener = None
+            for i, line in enumerate(body):
+                # Code repeats lines (a closing brace, a blank line) by
+                # nature, so lines inside a fence are printed as they are.
+                if fenced[i]:
+                    opener = fence_after(opener, [line])
+                else:
+                    key = " ".join(line.split()).lower()
+                    if none_line(line) or key in seen:
+                        continue
+                    seen.add(key)
                 if header is None:
-                    header = note_header(note, cwd, top)
+                    header = note_header(note, cwd, here)
                 prefix = []
                 if first:
-                    prefix.append(("top", "Lasting parts of earlier notes,"
-                                          " newest first:"))
+                    prefix.append(("top", NOTES_HEADING))
                     first = False
                 prefix += [(("note", note["hash"]), "\n" + header + ":"),
                            (("title", note["hash"], title), title + ":")]
@@ -567,15 +695,17 @@ def notes_entries(notes, cwd, top, limit):
                 yield entry
                 if total > limit:
                     return
+            if opener:
+                yield ([], opener)
 
 
 def message_entries(messages, limit):
     total = 0
-    prefix = [("top", "Messages the user typed before the compaction prior"
-                      " to this one, newest first, word for word. The summary"
-                      " above covers the ones since:")]
-    for text in reversed(messages):
-        line = "- " + text.replace("\n", "\n  ")
+    prefix = [("top", MESSAGES_HEADING)]
+    for ts, text in reversed(messages):
+        when = parse_ts(ts)
+        stamp = when.strftime("%Y-%m-%d %H:%M ") if when else ""
+        line = '- %s"%s"' % (stamp, text.replace("\n", "\n  "))
         total += utf8_len(line) + 1
         yield (prefix, line)
         prefix = []
@@ -588,22 +718,40 @@ def cost(lines):
 
 
 def render(entries, cap):
-    """Fit entries into cap bytes, oldest entries first.
+    """Fit entries into cap bytes, in the order given, stopping at the
+    first that does not fit.
 
     Each entry is (prefix, line), where prefix is a list of (key, text) the
     line needs above it. A prefix is printed once, the first time an entry
     that needs it fits.
+    If the cut lands inside a code fence, the fence is closed, and room
+    for that closing line is kept while the fence is open.
     """
-    out, used, printed = [], 0, set()
+    out, used, printed, opener = [], 0, set(), None
     for prefix, line in entries:
         new = [p for p in prefix if p[0] not in printed]
         texts = [p[1] for p in new] + [line]
-        if used + cost(texts) > cap:
+        after = fence_after(opener, texts)
+        closer = cost([after]) if after else 0
+        if used + cost(texts) + closer > cap:
             break
         out += texts
         printed.update(p[0] for p in new)
         used += cost(texts)
+        opener = after
+    if opener:
+        out.append(opener)
     return out
+
+
+def fence_after(opener, lines):
+    """The fence still open after these lines: the marker that opened it,
+    which also closes it, or None."""
+    for line in lines:
+        m = FENCE_RE.match(line)
+        if m:
+            opener = None if opener else m.group(1)
+    return opener
 
 
 def fair_caps(need_a, need_b, room):
@@ -636,9 +784,9 @@ def restore(data):
     transcript = data.get("transcript_path")
     dirpath = session_dir(cwd, session)
 
-    summaries, messages = [], []
+    readable, summaries, messages = False, [], []
     try:
-        summaries, messages = scan_transcript(transcript)
+        readable, summaries, messages = scan_transcript(transcript)
     except Exception:
         log_error()
     if dirpath:
@@ -648,24 +796,26 @@ def restore(data):
         except Exception:
             log_error()
     hashes = set(core_hash(s["core"]) for s in summaries)
-    notes = [n for n in load_notes(dirpath) if not is_current(n, hashes)] \
-        if dirpath else []
+    notes = [n for n in load_notes(dirpath)
+             if not is_current(n, hashes, readable)] if dirpath else []
     notes.sort(key=lambda n: n["written"], reverse=True)
 
-    top = toplevel(cwd)
     trees = worktrees(cwd)
+    own = own_worktree(trees)
+    here = own["path"] if own else None
     head = ["Belay handoff after a compaction. The summary above is the"
             " newest note. Below are the repo as it is now and the lasting"
             " parts of earlier notes."]
-    repo = capped(repo_part(cwd, trees), 1500)
+    repo = repo_part(cwd, trees, 1500)
     check = []
     try:
-        check = capped(checkpoint_part(cwd, top), 700)
+        check = capped(checkpoint_part(cwd, here), 700)
     except Exception:
         log_error()
     tail = capped(["Notes: %s. Full transcript: %s. Check them for anything"
                    " missing here." % (dirpath or notes_root(),
                                        transcript or "unknown")], 900)
+    tail.append(CLOSING)
 
     fixed = [head, repo, check]
     used = sum(cost(p) + 1 for p in fixed + [tail] if p)
@@ -674,7 +824,7 @@ def restore(data):
 
     note_list, msg_list = [], []
     try:
-        note_list = list(notes_entries(notes, cwd, top, room))
+        note_list = list(notes_entries(notes, cwd, here, room))
     except Exception:
         log_error()
     msg_list = list(message_entries(messages, room))
@@ -687,7 +837,8 @@ def restore(data):
     text = "\n\n".join("\n".join(p).strip("\n") for p in parts if p)
     raw = text.encode("utf-8")
     if len(raw) > MAX_OUTPUT:
-        text = raw[:MAX_OUTPUT].decode("utf-8", "ignore")
+        keep = MAX_OUTPUT - utf8_len(CLOSING) - 1
+        text = raw[:keep].decode("utf-8", "ignore") + "\n" + CLOSING
     return text
 
 
@@ -701,10 +852,11 @@ def save(data):
     make_private_dirs(dirpath)
     core = postcompact_core(data.get("compact_summary"))
     if core:
-        trees = [(w["path"], w["branch"], w["sha"]) for w in worktrees(cwd)]
+        trees = [(w["path"], w["branch"], w["sha"])
+                 for w in (worktrees(cwd) or [])[:MAX_WORKTREES]]
         write_note(dirpath, session, core, now(), "postcompact",
                    data.get("trigger"), cwd, "live", trees)
-    summaries, _ = scan_transcript(data.get("transcript_path"))
+    _, summaries, _ = scan_transcript(data.get("transcript_path"))
     backfill(dirpath, session, cwd, summaries)
 
 
