@@ -39,6 +39,12 @@ Priority order:
 4. Continue at "Next action". Write a fresh checkpoint after the first wave.
 5. Authority returns to the original model the same way, by reading the newest checkpoint. Nothing else transfers.
 
+## After a compaction
+
+Belay's compaction hooks print a block of at most about 8KB right after Claude Code compacts a conversation. It holds the branch, HEAD and uncommitted count of up to 8 worktrees (the session's own first), this checkpoint's path with how long since it changed and how many commits on the branch have a later commit date, the failed attempts, traps, decisions and standing instructions from this session's earlier summaries (newest first, as many as fit), and the user's longer messages from before the previous compaction, marked as history. Earlier notes can hold an instruction the user has since lifted: where they differ from the summary or the user, the summary and the user win.
+
+The checkpoint is still the task graph. Use the block and the summary to fill in what happened after the checkpoint was written: on anything newer than the checkpoint, the summary wins.
+
 ## Discipline
 
 - Checkpoint after every completed task wave, not just at session end (limits arrive unannounced).
