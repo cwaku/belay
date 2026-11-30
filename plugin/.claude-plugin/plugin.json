@@ -1,7 +1,7 @@
 {
   "name": "belay",
   "version": "0.11.0",
-  "description": "Risk-tiered protection for AI-driven development: route subagent work by project tier and task level, get an independent review at plans and phase gates, and keep orchestration state resumable by any session on any model",
+  "description": "Risk-tiered protection for AI-driven development: route subagent work by project tier and task level, get an independent review at plans and phase gates, and keep orchestration state resumable by any session on any model, and carry traps, decisions and standing instructions across conversation compactions",
   "author": {
     "name": "cwaku"
   },
@@ -13,6 +13,8 @@
     "code-review",
     "codex",
     "checkpoint",
+    "compaction",
+    "hooks",
     "multi-model",
     "belay"
   ]

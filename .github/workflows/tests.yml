@@ -29,8 +29,8 @@ jobs:
           - os: ubuntu-latest
             python: "3.x"
             setup: true
-          # No setup-python here: this run uses the python3 and the bash 3.2
-          # that ship with macOS, which is what a stock Mac gives the hooks.
+          # No setup-python here: this run uses the runner's own python3 and
+          # the bash 3.2 that ships with macOS, the oldest bash the scripts support.
           - os: macos-latest
             python: system
     steps:
