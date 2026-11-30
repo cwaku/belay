@@ -1,0 +1,7 @@
+version: 2
+updates:
+  # The workflows pin actions by commit, so something has to move the pins.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

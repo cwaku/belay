@@ -4,7 +4,7 @@
     "name": "cwaku"
   },
   "metadata": {
-    "description": "Belay: sensible protection for AI-driven development. Task routing, independent review gates, resumable checkpoints",
+    "description": "Belay: sensible protection for AI-driven development. Task routing, independent review gates, resumable checkpoints, context kept across compactions",
     "homepage": "https://github.com/cwaku/belay"
   },
   "plugins": [
@@ -12,7 +12,7 @@
       "name": "belay",
       "version": "0.11.0",
       "source": "./plugin",
-      "description": "Route every delegated task by risk tier × complexity level, get an independent review at plans and phase gates, and keep progress resumable with checkpoints"
+      "description": "Route every delegated task by risk tier × complexity level, get an independent review at plans and phase gates, keep progress resumable with checkpoints, and carry traps, decisions and standing instructions across compactions"
     }
   ]
 }
