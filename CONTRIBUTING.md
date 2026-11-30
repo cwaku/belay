@@ -75,7 +75,7 @@ Tests:
 
 ## Writing
 
-Docs, comments and commit messages use short, plain words. No em dashes or en dashes anywhere.
+Docs, comments and commit messages use short, plain words.
 
 Write a comment when it tells a maintainer something the code can't: a constraint, an edge case, the reason for an odd choice. Don't write one that restates the next line.
 
