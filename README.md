@@ -27,7 +27,7 @@ The answer is saved in the project, and the question doesn't come back.
 
 ## Install
 
-As a plugin, in Claude Code:
+As a plugin, which is the recommended way. In Claude Code:
 
 ```
 /plugin marketplace add cwaku/belay
@@ -43,7 +43,7 @@ cd belay && ./install.sh
 
 Pick one. Installing both ways registers every skill and every hook twice.
 
-`install.sh` copies the skills and hooks into `~/.claude` (or `$CLAUDE_CONFIG_DIR` if you set it) and adds the hook entries to `settings.json`. It backs that file up first, keeps its permissions, and writes through a symlink instead of replacing it. A second run changes nothing.
+`install.sh` copies the skills and hooks into `~/.claude` (or `$CLAUDE_CONFIG_DIR` if you set it) and adds the hook entries to `settings.json`. It backs that file up first, keeps its permissions, and writes through a symlink instead of replacing it. A second run changes nothing, because it replaces its own hook entries instead of adding a second set.
 
 ### Make it apply in every session
 
@@ -62,9 +62,9 @@ The review skills also use two optional tools. `jq` finds the newest Sol or Astr
 
 | Skill | What it does |
 |---|---|
-| `task-router` | Decides who does each piece of work. Project tier (T1 production, T2 personal product, T3 throwaway) times task level (L1 mechanical up to L4 critical) picks the model, the effort, and how much review the result gets. Reviewers are routed too, so a spot-check runs cheaper than a phase gate. When a worker fails, it retries at higher effort before moving to a bigger model. Task types that keep passing review get routed cheaper over time. |
+| `task-router` | Decides who does each piece of work. Project tier (T1 production, T2 personal product, T3 throwaway) times task level (L1 mechanical up to L4 critical) picks the model, the effort, and how much review the result gets. Reviewers are routed too, so a spot-check runs cheaper than a phase gate. When a worker fails, it retries at higher effort before moving to a bigger model. A task type that passes three reviews in a row with no findings moves down one level. |
 | `codex-plan-review` | Sends your plan to OpenAI Codex before any work is dispatched. Only blocking findings (correctness, security, unmet requirements) can send a plan back. The loop stops at four passes, or sooner if it stalls, and every finding is checked against the code before it changes anything. |
-| `codex-gate-review` | The same reviewer at phase gates and on L4 tasks. It reads the real diff, the test output from an actual run, and your acceptance criteria, never summaries. If Codex is down you're told, and the internal review carries on alone. An outage never blocks a merge. |
+| `codex-gate-review` | The same reviewer at phase gates and on L4 tasks. It reads the real diff, the test output from an actual run, and your acceptance criteria, never summaries. If Codex is down, the review ledger says so and the internal review carries on alone. An outage never blocks a merge. |
 | `handoff-checkpoint` | Writes down where things stand after each batch of work: the task graph, decisions made, test state, a ledger of the reviews that ran, and a required "next action" line. A resuming session checks git before it redispatches anything, so finished work isn't done twice. |
 
 ## Compaction handoff
@@ -82,7 +82,7 @@ The next compaction summarizes that summary, so detail fades each round. Belay's
 - The live state of up to 8 git worktrees, the session's own first: branch, commit and how many files are uncommitted.
 - Where your checkpoint file is and how long since it changed.
 - The failed attempts, traps, decisions and standing instructions from this session's earlier notes, newest first, with repeats dropped. Each note shows how many commits landed since it was written.
-- The messages you typed before the previous compaction, dated and quoted.
+- The messages you typed before the previous compaction, newest first, dated and quoted.
 
 The block is at most about 8KB. When everything doesn't fit, the notes and the messages split the space and the oldest entries drop off. Git work in one run stops after about 5 seconds, and the block then leaves out the parts that need git.
 
@@ -102,7 +102,7 @@ Notes are plain text files in `~/.claude/belay/handoff/<project>/<session>/`, or
 - Old messages of 60 characters or more are replayed, dated and marked as history.
 - The checkpoint line counts commits by commit date, so a rebase raises the count.
 - The restore runs from the `SessionStart` hook, which Claude Code fires after every compaction. The `PreCompact` and `PostCompact` hooks add a second copy of the instructions and save each summary the moment it's written. Whether those two fire on idle compactions hasn't been checked, and nothing depends on them: a summary they miss is saved at the next compaction.
-- The tests cover manual compactions on small sessions. How closely a summarizer follows the note format on a very long session hasn't been measured.
+- The note format was tried in real sessions only with manual compactions of short conversations. How closely a summarizer follows it on a very long session hasn't been measured.
 
 If you'd rather Claude Code didn't compact idle conversations at all, set `"idleCompaction": false` in your `settings.json`.
 
@@ -152,13 +152,13 @@ cd belay
 ./scripts/import-setup.sh --from ~/your-dotfiles --all           # everything you exported
 ```
 
-The importer installs `jq` if it's missing, backs up `~/.claude/settings.json` before merging, and won't overwrite an existing global `CLAUDE.md`, so it's safe to run again if a step fails.
+The importer installs `jq` through your system package manager if it's missing, backs up `~/.claude/settings.json` before merging, and won't overwrite an existing global `CLAUDE.md`, so it's safe to run again if a step fails.
 
 It walks through each plugin and skill and asks what you want. Three plugins pair with Belay and default to yes: `superpowers` for plan execution, `claude-mem` for memory across sessions, and `code-review` for the internal pass the gate review runs beside. Everything else defaults to no.
 
 ### Publishing your export
 
-An export holds plugin names and marketplace repos, and no secrets. Scan yours anyway before you publish it:
+An export holds plugin names, marketplace repos, your personal skills and your global `CLAUDE.md`. The last two can hold private text, so read them before you publish, and scan the folder:
 
 ```bash
 grep -rniE "api[_-]?key|secret|token|password" my-setup/
@@ -180,7 +180,7 @@ Review loops are capped because two reviewers that disagree can loop forever. A 
 
 The skills name models by family (`sonnet`, `opus`, `fable`), and the Codex skills look up their model at run time. Nothing needs editing when a new version ships.
 
-Belay leaves out learned routing, agent federation, background workers and external state stores. Heavier platforms exist if you want those. Every piece Belay doesn't have is a piece that can't break or need maintenance.
+Belay leaves out routing that learns from data, agent federation, background workers and external state stores. The routing it has is a fixed table and a few written rules. Heavier platforms exist if you want those. Every piece Belay doesn't have is a piece that can't break or need maintenance.
 
 Project-specific skills, like a repo's own preflight checks, belong in that repo's `.claude/skills/`, versioned with the code they protect.
 

@@ -8,7 +8,7 @@ Belay is four skills and a set of hooks that run on Claude Code's own primitives
 
 These are left out by design, and a pull request that adds one will be declined:
 
-- learned or automatic routing
+- routing that learns from data. The fixed table and rules in `task-router` are all there is
 - agent federation or background workers
 - queues, daemons or external state stores
 - skills that belong to one project (those live in that project's own `.claude/skills/`)
@@ -50,7 +50,7 @@ Don't test against your real `~/.claude`. The tests point `HOME` and `BELAY_HAND
 
 Hooks (`plugin/hooks/`):
 
-- A hook never exits non-zero. A `PreCompact` hook that exits 2 blocks the user's compaction.
+- A hook never exits non-zero. A `PreCompact` hook that exits 2 blocks the user's compaction. `run-hook.sh` is what guarantees this: it exits 0 whatever the Python under it does.
 - A hook never prints an error to stdout. `SessionStart` output goes straight into the model's context, so errors go to the log file.
 - Python is standard library only and runs on Python 3.8.
 - Shell scripts run on bash 3.2, which is what macOS ships. That means no associative arrays, no `mapfile` and no `${var,,}`.
@@ -64,8 +64,8 @@ Skills (`plugin/skills/`):
 
 `install.sh` and the scripts in `scripts/`:
 
-- Back up a user's file before changing it, and never overwrite a `CLAUDE.md` that already exists.
-- A second run changes nothing.
+- Back up `settings.json` before changing it, and never overwrite a `CLAUDE.md` that already exists.
+- `install.sh` changes nothing on a second run. The other scripts are safe to run again.
 
 Tests:
 
