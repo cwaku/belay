@@ -16,15 +16,19 @@ jobs:
   tests:
     name: ${{ matrix.os }}, python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # 3.8 is the oldest Python the hooks support.
+          # 3.8 is the oldest Python the hooks support. The runner image no
+          # longer offers it through setup-python, so it comes from a container.
           - os: ubuntu-latest
             python: "3.8"
+            container: python:3.8-bookworm
           - os: ubuntu-latest
             python: "3.x"
+            setup: true
           # No setup-python here: this run uses the python3 and the bash 3.2
           # that ship with macOS, which is what a stock Mac gives the hooks.
           - os: macos-latest
@@ -33,7 +37,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: matrix.python != 'system'
+      - if: matrix.setup
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
