@@ -6,7 +6,7 @@ Bug reports, fixes and small improvements are welcome. Belay is small on purpose
 
 Belay is four skills and a set of hooks that run on Claude Code's own primitives. A change fits when it makes one of those work better or fixes something that's wrong.
 
-These are left out by design, and a pull request that adds one will be declined:
+These are left out by design. A pull request that adds one will likely be declined, unless it makes a strong case for why Belay needs it:
 
 - routing that learns from data. The fixed table and rules in `task-router` are all there is
 - agent federation or background workers
