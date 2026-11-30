@@ -33,6 +33,8 @@ echo
 mkdir -p "${CONFIG}/belay"
 rm -rf "${HOOKS_DIR:?}"
 cp -r "${SRC}/plugin/hooks" "$HOOKS_DIR"
+# A clone that has run the tests has Python's cache folder in plugin/hooks.
+rm -rf "${HOOKS_DIR:?}/__pycache__"
 chmod +x "$HOOK_SCRIPT"
 echo "  ✓ compaction hooks in ${HOOKS_DIR}"
 

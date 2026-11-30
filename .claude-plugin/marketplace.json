@@ -4,8 +4,7 @@
     "name": "cwaku"
   },
   "metadata": {
-    "description": "Belay: sensible protection for AI-driven development. Task routing, independent review gates, resumable checkpoints, context kept across compactions",
-    "homepage": "https://github.com/cwaku/belay"
+    "description": "Belay: sensible protection for AI-driven development. Task routing, independent review gates, resumable checkpoints, context kept across compactions"
   },
   "plugins": [
     {
