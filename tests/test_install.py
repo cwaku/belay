@@ -5,7 +5,7 @@ import stat
 import subprocess
 import unittest
 
-from support import BASH, REPO, HookTestCase
+from support import BASH, HOOKS, REPO, HookTestCase
 
 INSTALL = os.path.join(REPO, "install.sh")
 USER_SETTINGS = {
@@ -76,6 +76,23 @@ class InstallTest(HookTestCase):
             for group in groups:
                 for h in group["hooks"]:
                     self.assertGreaterEqual(h.get("timeout", 0), 15)
+
+    def test_python_cache_folder_is_not_installed(self):
+        cache = os.path.join(HOOKS, "__pycache__")
+        made = not os.path.isdir(cache)
+        os.makedirs(cache, exist_ok=True)
+        stale = os.path.join(cache, "stale-for-test.pyc")
+        with open(stale, "w") as f:
+            f.write("x")
+        try:
+            self.install()
+        finally:
+            os.remove(stale)
+            if made:
+                os.rmdir(cache)
+        installed = os.listdir(os.path.join(self.claude, "belay", "hooks"))
+        self.assertNotIn("__pycache__", installed)
+        self.assertIn("handoff.py", installed)
 
     def test_installed_hook_runs(self):
         self.install()
