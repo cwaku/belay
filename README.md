@@ -8,7 +8,7 @@ Most Claude Code setups do two things badly. Every delegated task runs on the mo
 - **Independent review happens where it pays.** Plans get a second opinion before any work starts, because errors in plans compound. Phase gates get one before merge, because that's where structural defects actually surface. Reviewing every single task is deliberately not part of this. It adds latency, not safety.
 - **Progress survives interruptions.** Checkpoints keep orchestration state in plain files that any session, on any model, can pick up. If a session dies mid-feature, the next one reads the checkpoint and continues. Nothing is lost and nothing gets done twice.
 
-There are no queues, daemons, or state stores here. Belay is a set of conventions packed into four skills. It runs on Claude Code's own primitives, and if any piece is missing it degrades to plain Claude Code.
+There are no queues, daemons, or state stores here. Belay is a set of conventions packed into four skills, plus hooks that carry context across compactions. It runs on Claude Code's own primitives, and if any piece is missing it degrades to plain Claude Code.
 
 ## What it looks like
 
@@ -33,6 +33,22 @@ That's it. The answer is saved and the question never comes back for that projec
 | `codex-gate-review` | The same independent reviewer, at the moments that matter: phase gates and L4 tasks. It reads your real diff, your executed test output, and your acceptance criteria. Never summaries. If Codex is down, you're told and the internal review carries on alone. An outage never blocks a merge. |
 | `handoff-checkpoint` | Writes down where things stand after each batch of work: the task graph, decisions made, test state, a ledger of the reviews that ran, and a required "next action" line. A resuming session checks git before redispatching anything, so completed work is recognized instead of repeated. |
 
+## Compaction handoff
+
+Claude Code compacts a long conversation into a single summary: when you run `/compact`, when the context fills up, and after about 55 idle minutes once the conversation is past 200k tokens. The next compaction summarizes that summary, so detail fades a little more each round. Belay ships hooks so the parts that matter don't depend on surviving that chain.
+
+- Before a summary is written, the hooks ask the summarizer to end it with a handoff note: goal, active files, current state, changes made, failed attempts, traps, decisions, your standing instructions in your own words, how to verify, what is still running, and the next step.
+- Every summary is saved to disk word for word.
+- Right after a compaction, Claude gets the failed attempts, traps, decisions and standing instructions from every earlier note, the live state of each git worktree, where your checkpoint file is and how many commits landed since it changed, and the messages you typed before the previous compaction.
+
+The restore runs from the `SessionStart` hook that Claude Code fires after every compaction, so it covers idle, limit and manual compactions. Saving rides on the same hook: any summary in the session transcript that has no note yet gets one, so without `PostCompact` a summary is saved at the next compaction. The `PreCompact` and `PostCompact` hooks add a second copy of the instructions and save each summary the moment it's written, but nothing depends on them.
+
+It needs bash, and python3 (3.8 or newer) for saving and restoring notes. Without python3, only the summary shaping works.
+
+Notes live in `~/.claude/belay/handoff/<project>/<session>/`, or under `$CLAUDE_CONFIG_DIR` if you set it, and `BELAY_HANDOFF_DIR` overrides both. They're plain text, readable only by you, and safe to delete. Errors go to `~/.claude/belay/handoff/errors.log`, never into your session.
+
+If you'd rather Claude Code didn't compact idle conversations at all, set `"idleCompaction": false` in `~/.claude/settings.json`.
+
 ## Install
 
 **As a plugin (recommended).** In Claude Code:
@@ -49,7 +65,7 @@ git clone https://github.com/cwaku/belay.git
 cd belay && ./install.sh
 ```
 
-Pick one. Installing both ways registers every skill twice.
+Pick one. Installing both ways registers every skill and every hook twice.
 
 **Then make it stick.** Skills trigger by description, which works most of the time. The strongest guarantee is a standing instruction that loads into every session. `install.sh` copies `templates/CLAUDE.md` to `~/.claude/CLAUDE.md` if you don't have one yet. If you do, it leaves yours alone and you merge the few bullets yourself.
 
@@ -66,9 +82,9 @@ One honest caveat. Activation is instruction-driven, not mechanically enforced, 
 
 ## Moving to a new machine
 
-Belay installs only its own four skills. The rest of your environment (plugins, personal skills, your global `CLAUDE.md`) lives in `~/.claude/` and doesn't move by itself. Two scripts handle that: `export-setup.sh` bundles your setup on the old machine, `import-setup.sh` restores it on the new one.
+Belay installs only its own four skills and its compaction hooks. The rest of your environment (plugins, personal skills, your global `CLAUDE.md`) lives in `~/.claude/` and doesn't move by itself. Two scripts handle that: `export-setup.sh` bundles your setup on the old machine, `import-setup.sh` restores it on the new one.
 
-One thing to know first: **these scripts live in the belay repo, not in the marketplace plugin.** Installing belay from the marketplace gives you the four skills and nothing else. To export or import, you need a clone of this repo on that machine.
+One thing to know first: **these scripts live in the belay repo, not in the marketplace plugin.** Installing belay from the marketplace gives you the four skills and the hooks, nothing else. To export or import, you need a clone of this repo on that machine.
 
 **On your old machine**, from a belay clone:
 
@@ -112,6 +128,7 @@ Each project declares its tier in `<project>/.claude/workflow.md` ([template](te
 ## What you need
 
 - Claude Code with plugin support.
+- python3 (3.8 or newer) for the compaction handoff to save and restore notes. Without it, the hooks only shape the summary.
 - Optionally, the [Codex CLI](https://github.com/openai/codex), authenticated with `codex login`, for the two review skills. Without it they say so and fall back to internal review. Nothing blocks. The review skills call `jq` to find the newest Sol or Astra model in the Codex CLI's own model list (Astra for the first pass of a gate, Sol for plan reviews and re-reviews), and `timeout` (or `gtimeout`) to cut off a hung review. Without `jq` they use Codex's configured default, and without a timeout command the review runs with no cap. Any other reviewer CLI can be swapped in by editing two command lines.
 
 ## Why it's built this way
