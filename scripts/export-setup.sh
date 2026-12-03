@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Export this machine's wider Claude Code setup (plugins + personal skills +
-# global CLAUDE.md) into my-setup/ so import-setup.sh can replicate it on
-# another machine. my-setup/ is gitignored, your setup stays out of the repo
+# personal hooks + global CLAUDE.md) into my-setup/ so import-setup.sh can
+# replicate it on another machine. my-setup/ is gitignored, your setup stays out of the repo
 # unless you deliberately commit it (e.g. on a private fork).
 set -euo pipefail
 
@@ -73,6 +73,42 @@ done
 if [ -f "${HOME}/.claude/CLAUDE.md" ]; then
   cp "${HOME}/.claude/CLAUDE.md" "${OUT}/CLAUDE.md"
   echo "exported global CLAUDE.md"
+fi
+
+# 4. Personal hooks: the scripts in ~/.claude/hooks and the settings.json
+#    entries that run them. Belay's own hooks live in ~/.claude/belay and come
+#    from install.sh or the plugin, so they stay out.
+HOOKS_SRC="${HOME}/.claude/hooks"
+# Start clean, so a hook deleted on this machine doesn't stay in the export.
+rm -rf "${OUT}/hooks" "${OUT}/hooks.json"
+if [ -d "$HOOKS_SRC" ] && [ -n "$(ls -A "$HOOKS_SRC")" ]; then
+  mkdir -p "${OUT}/hooks"
+  cp -R "${HOOKS_SRC}/." "${OUT}/hooks/"
+  find "${OUT}/hooks" -type d -name __pycache__ -prune -exec rm -rf {} +
+  echo "exported hook scripts -> my-setup/hooks/"
+  if [ -f "$SETTINGS" ]; then
+    # A command that names the folder by its full path would point at this
+    # machine's home on the next one. {{HOME}} stands in for it, and the
+    # importer puts the new home back. Unlike $HOME or ~, that survives
+    # whatever quotes the command has around the path.
+    jq --arg dir "${HOOKS_SRC}/" '
+      def personal:
+        (.command | type) == "string"
+        and ((.command | contains($dir))
+             or (.command | test("(~|\\$HOME|\\$\\{HOME\\})/\\.claude/hooks/")));
+      (.hooks // {})
+      | map_values(
+          select(type == "array")
+          | map(select(type == "object" and (.hooks | type) == "array")
+                | .hooks |= map(select(type == "object" and personal))
+                | select(.hooks | length > 0))
+          | select(length > 0))
+      | walk(if type == "object" and has("command")
+             then .command |= (split($dir) | join("{{HOME}}/.claude/hooks/"))
+             else . end)
+    ' "$SETTINGS" > "${OUT}/hooks.json"
+    echo "exported the settings.json entries that run them -> my-setup/hooks.json"
+  fi
 fi
 
 echo
