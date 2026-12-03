@@ -2,11 +2,13 @@
 # Interactive import of a setup exported by export-setup.sh: pick which
 # plugins and skills to install, with recommendations for the ones that pair
 # with Belay. Merges chosen plugin config into ~/.claude/settings.json
-# (backup taken), copies chosen skills, installs global CLAUDE.md if absent.
+# (backup taken), copies chosen skills and hook scripts, registers the hooks,
+# installs global CLAUDE.md if absent.
 #
 # Flags:
 #   --all           install everything without prompting
-#   --recommended   install only the recommended plugins (+ all skills) without prompting
+#   --recommended   install only the recommended plugins (+ all skills) without
+#                   prompting. Leaves hooks out.
 #   --from DIR      read the setup from DIR (e.g. a cloned dotfiles repo)
 #                   instead of ./my-setup
 set -euo pipefail
@@ -79,6 +81,17 @@ ask() { # ask "<prompt>" <default y|n>
   [[ "$reply" =~ ^[Yy] ]]
 }
 
+# One backup per run, taken before the first change. The name only carries the
+# second, so a backup per step could replace the original with a file this run
+# had already edited.
+BACKED_UP=false
+backup_settings() {
+  if ! $BACKED_UP; then
+    cp "$SETTINGS" "${SETTINGS}.bak.$(date +%s)"
+    BACKED_UP=true
+  fi
+}
+
 # --- 1. Choose plugins -------------------------------------------------------
 CHOSEN_PLUGINS=()
 if [ -f "${SRC}/plugins.json" ]; then
@@ -115,7 +128,7 @@ if [ "${#CHOSEN_PLUGINS[@]}" -gt 0 ]; then
   ' "${CHOSEN_PLUGINS[@]}" < "${SRC}/plugins.json")
   [ -n "$FRAGMENT" ] || { echo "ERROR: failed to build plugin fragment"; exit 1; }
   if [ -f "$SETTINGS" ]; then
-    cp "$SETTINGS" "${SETTINGS}.bak.$(date +%s)"
+    backup_settings
     jq -s '.[0] * .[1]' "$SETTINGS" <(printf '%s' "$FRAGMENT") > "${SETTINGS}.tmp" \
       && mv "${SETTINGS}.tmp" "$SETTINGS"
     echo "merged ${#CHOSEN_PLUGINS[@]} plugin(s) into ${SETTINGS} (backup written)"
@@ -156,7 +169,78 @@ if [ -d "${SRC}/skills" ]; then
   done
 fi
 
-# --- 4. Global CLAUDE.md, never overwrite ------------------------------------
+# --- 4. Personal hooks --------------------------------------------------------
+# A hook runs by itself on every event it matches, so nothing installs one
+# short of --all or a yes at the prompt.
+if [ -d "${SRC}/hooks" ]; then
+  echo "── Hooks ────────────────────────────────────────────"
+  HOOK_ENTRIES='{}'
+  if [ -f "${SRC}/hooks.json" ]; then
+    # The exporter wrote {{HOME}} where a command held the old machine's home.
+    HOOK_ENTRIES=$(jq --arg home "$HOME" '
+      walk(if type == "string" then split("{{HOME}}") | join($home) else . end)
+    ' "${SRC}/hooks.json")
+  fi
+  install_hooks=false
+  case "$MODE" in
+    all) install_hooks=true ;;
+    recommended)
+      echo "  • left out. --recommended doesn't install hooks: use --all or the picker." ;;
+    interactive)
+      echo "  scripts:"
+      for f in "${SRC}/hooks"/* "${SRC}/hooks"/.[!.]*; do
+        [ -e "$f" ] && echo "    $(basename "$f")"
+      done
+      echo "  commands settings.json would run:"
+      jq -r '[.. | objects | .command? | strings] | unique[] | "    " + .' <<< "$HOOK_ENTRIES"
+      if ask "  install these and register them? [N/y]" "n"; then
+        install_hooks=true
+      fi ;;
+  esac
+
+  if $install_hooks; then
+    mkdir -p "${HOME}/.claude/hooks"
+    # The second pattern is for hidden files. The exporter copies them, and a
+    # hook that sources one breaks without it.
+    for f in "${SRC}/hooks"/* "${SRC}/hooks"/.[!.]*; do
+      [ -e "$f" ] || continue
+      name="$(basename "$f")"
+      if [ -e "${HOME}/.claude/hooks/${name}" ]; then
+        echo "  = ${name} already present, skipped"
+        continue
+      fi
+      cp -R "$f" "${HOME}/.claude/hooks/${name}"
+      echo "  + installed ${name}"
+    done
+
+    if [ "$(jq 'length' <<< "$HOOK_ENTRIES")" -eq 0 ]; then
+      echo "  • the export holds no settings.json entries for them, so none were registered"
+    elif [ ! -f "$SETTINGS" ]; then
+      jq -n --argjson add "$HOOK_ENTRIES" '{hooks: $add}' > "$SETTINGS"
+      echo "created ${SETTINGS} with the hook entries"
+    else
+      # A group settings.json already holds is left out, so a second run adds nothing.
+      NEW_GROUPS=$(jq --argjson add "$HOOK_ENTRIES" '
+        . as $s
+        | [$add | to_entries[] | (.value - ($s.hooks[.key] // [])) | length]
+        | add // 0
+      ' "$SETTINGS")
+      if [ "$NEW_GROUPS" -gt 0 ]; then
+        backup_settings
+        jq --argjson add "$HOOK_ENTRIES" '
+          .hooks = (reduce ($add | to_entries[]) as $e (.hooks // {};
+            .[$e.key] = ((.[$e.key] // []) + ($e.value - (.[$e.key] // [])))))
+        ' "$SETTINGS" > "${SETTINGS}.tmp"
+        mv "${SETTINGS}.tmp" "$SETTINGS"
+        echo "registered ${NEW_GROUPS} hook group(s) in ${SETTINGS} (backup written)"
+      else
+        echo "hooks already registered in ${SETTINGS}"
+      fi
+    fi
+  fi
+fi
+
+# --- 5. Global CLAUDE.md, never overwrite ------------------------------------
 if [ -f "${SRC}/CLAUDE.md" ] && [ ! -f "${HOME}/.claude/CLAUDE.md" ]; then
   cp "${SRC}/CLAUDE.md" "${HOME}/.claude/CLAUDE.md"
   echo "installed global CLAUDE.md"

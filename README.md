@@ -125,14 +125,14 @@ If the file doesn't exist, `task-router` infers a tier, confirms it with you onc
 
 ## Moving to a new machine
 
-Belay installs its own four skills and its hooks. The rest of your environment (plugins, personal skills, your global `CLAUDE.md`) lives in `~/.claude/` and doesn't move by itself. Two scripts handle that: `export-setup.sh` bundles your setup on the old machine, and `import-setup.sh` restores it on the new one.
+Belay installs its own four skills and its hooks. The rest of your environment (plugins, personal skills, your own hooks, your global `CLAUDE.md`) lives in `~/.claude/` and doesn't move by itself. Two scripts handle that: `export-setup.sh` bundles your setup on the old machine, and `import-setup.sh` restores it on the new one.
 
 The scripts live in this repo, not in the marketplace plugin. To export or import, you need a clone of this repo on that machine.
 
 On the old machine, from a belay clone:
 
 ```bash
-./scripts/export-setup.sh          # writes my-setup/ (plugin names, skills, CLAUDE.md)
+./scripts/export-setup.sh          # writes my-setup/ (plugin names, skills, hooks, CLAUDE.md)
 ```
 
 Commit `my-setup/` to a dotfiles repo and push it.
@@ -152,13 +152,15 @@ cd belay
 ./scripts/import-setup.sh --from ~/your-dotfiles --all           # everything you exported
 ```
 
-The importer installs `jq` through your system package manager if it's missing, backs up `~/.claude/settings.json` before merging, and won't overwrite an existing global `CLAUDE.md`, so it's safe to run again if a step fails.
+The importer installs `jq` through your system package manager if it's missing, backs up `~/.claude/settings.json` before merging, and won't overwrite an existing skill, hook script or global `CLAUDE.md`, so it's safe to run again if a step fails.
 
 It walks through each plugin and skill and asks what you want. Three plugins pair with Belay and default to yes: `superpowers` for plan execution, `claude-mem` for memory across sessions, and `code-review` for the internal pass the gate review runs beside. Everything else defaults to no.
 
+Hooks are the scripts in `~/.claude/hooks/` and the `settings.json` entries that run them. The exporter copies both, and leaves out entries that run anything else. A hook runs by itself on every event it matches, so the importer installs them only with `--all` or a yes at the prompt, which lists the scripts and commands first. `--recommended` skips them. A hook that depends on a skill, a plugin or a tool like `jq` needs that on the new machine too.
+
 ### Publishing your export
 
-An export holds plugin names, marketplace repos, your personal skills and your global `CLAUDE.md`. The last two can hold private text, so read them before you publish, and scan the folder:
+An export holds plugin names, marketplace repos, your personal skills, your hook scripts and your global `CLAUDE.md`. The last three can hold private text, so read them before you publish, and scan the folder:
 
 ```bash
 grep -rniE "api[_-]?key|secret|token|password" my-setup/
