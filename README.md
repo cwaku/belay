@@ -156,7 +156,7 @@ The importer installs `jq` through your system package manager if it's missing, 
 
 It walks through each plugin and skill and asks what you want. Three plugins pair with Belay and default to yes: `superpowers` for plan execution, `claude-mem` for memory across sessions, and `code-review` for the internal pass the gate review runs beside. Everything else defaults to no.
 
-Hooks are the scripts in `~/.claude/hooks/` and the `settings.json` entries that run them. The exporter copies both, and leaves out entries that run anything else. A hook runs by itself on every event it matches, so the importer installs them only with `--all` or a yes at the prompt, which lists the scripts and commands first. `--recommended` skips them. A hook that depends on a skill, a plugin or a tool like `jq` needs that on the new machine too.
+Hooks are the scripts in `~/.claude/hooks/` and the `settings.json` entries that run them. The exporter copies both, and leaves out entries that run anything else. A hook runs by itself on every event it matches, so the importer installs them only with `--all` or a yes at the prompt, which lists the scripts and commands first. `--recommended` skips them. The importer registers only commands that run a script in `~/.claude/hooks/`, and stops before changing anything if `hooks.json` holds any other. That check can't vouch for the scripts themselves, so import only a setup you trust. A hook that depends on a skill, a plugin or a tool like `jq` needs that on the new machine too.
 
 ### Publishing your export
 

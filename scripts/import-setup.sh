@@ -68,6 +68,44 @@ if [ "$MODE" = "interactive" ] && [ ! -t 0 ]; then
   exit 1
 fi
 
+# Hook entries are read and checked here, before anything is changed, so a
+# bad hooks.json stops the run with nothing half installed. --recommended
+# never installs hooks, so it doesn't read them.
+HOOK_ENTRIES='{}'
+if [ "$MODE" != "recommended" ] && [ -d "${SRC}/hooks" ] && [ -f "${SRC}/hooks.json" ]; then
+  # The exporter wrote {{HOME}} where a command held the old machine's home.
+  HOOK_ENTRIES=$(jq --arg home "$HOME" '
+    walk(if type == "string" then split("{{HOME}}") | join($home) else . end)
+  ' "${SRC}/hooks.json") || { echo "${SRC}/hooks.json isn't JSON I can read."; exit 1; }
+  # Only what export-setup.sh writes gets registered: commands that run a
+  # script in ~/.claude/hooks. Anything else was put in hooks.json by hand.
+  # This checks the shape of the file. It can't vouch for the scripts.
+  FOREIGN=$(jq -r --arg dir "${HOME}/.claude/hooks/" '
+    def ours:
+      type == "string"
+      and (contains($dir) or test("(~|\\$HOME|\\$\\{HOME\\})/\\.claude/hooks/"));
+    if type != "object" then tojson
+    else .[]
+      | if type != "array" then tojson
+        else .[]
+          | if type == "object" and (.hooks | type) == "array"
+            then .hooks[]
+              | select((type == "object" and (.command | ours)) | not)
+              | (if type == "object" then .command else . end)
+              | tojson
+            else tojson end
+        end
+    end
+  ' <<< "$HOOK_ENTRIES")
+  if [ -n "$FOREIGN" ]; then
+    echo "${SRC}/hooks.json holds an entry that doesn't run a script in ~/.claude/hooks/:"
+    echo "$FOREIGN" | sed 's/^/    /'
+    echo "export-setup.sh never writes one, so I stopped before changing anything."
+    echo "Take it out of hooks.json, or run with --recommended to leave hooks out."
+    exit 1
+  fi
+fi
+
 is_recommended() {
   local base="${1%%@*}"
   for r in "${RECOMMENDED[@]}"; do [ "$base" = "$r" ] && return 0; done
@@ -174,13 +212,6 @@ fi
 # short of --all or a yes at the prompt.
 if [ -d "${SRC}/hooks" ]; then
   echo "── Hooks ────────────────────────────────────────────"
-  HOOK_ENTRIES='{}'
-  if [ -f "${SRC}/hooks.json" ]; then
-    # The exporter wrote {{HOME}} where a command held the old machine's home.
-    HOOK_ENTRIES=$(jq --arg home "$HOME" '
-      walk(if type == "string" then split("{{HOME}}") | join($home) else . end)
-    ' "${SRC}/hooks.json")
-  fi
   install_hooks=false
   case "$MODE" in
     all) install_hooks=true ;;
