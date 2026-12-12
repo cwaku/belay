@@ -19,9 +19,8 @@ Independent (non-Anthropic) review of a plan **before** any implementation is di
 1. Run Codex read-only against the repo and plan:
 
 ```bash
-# Newest model of one family that this CLI knows about, looked up at run time so no version is written here.
-# EFFORT comes from the table below.
-FAMILY=sol
+# FAMILY and EFFORT come from the table below.
+# Newest model of that family that this CLI knows about, looked up at run time so no version is written here.
 CODEX_MODEL=$(jq -r --arg fam "$FAMILY" '[.models[].slug | select(test("^gpt-[0-9.]+-" + $fam + "$"))] | sort_by(capture("^gpt-(?<v>[0-9.]+)-").v | split(".") | map(tonumber)) | last // empty' ~/.codex/models_cache.json 2>/dev/null)
 # timeout is GNU coreutils and Homebrew installs it as gtimeout. With neither, the call runs with no cap.
 TIMEOUT=$(command -v timeout || command -v gtimeout)
@@ -32,12 +31,13 @@ Always close stdin (`< /dev/null`) and keep the 20 minute cap. A background `cod
 
 | Pass | `FAMILY` | `EFFORT` |
 |------|----------|----------|
-| First review of a plan | `sol` | `high`, or `xhigh` when the plan includes an L4 task or touches a surface on the project's `l4-examples` line |
+| First review of a plan that includes an L4 task or touches a surface on the project's `l4-examples` line | `astra` | `high` |
+| First review of any other plan | `sol` | `high` |
 | Every review of a revised plan | `sol` | `high`, even when the plan includes an L4 task |
 
-Plan reviews stay on Sol in every pass. Astra costs more of the Codex usage window per token (about double in the one comparison on record), and `codex-gate-review` spends it on the first pass of a gate.
+Astra reads a plan once, on the first review, and only when the plan holds L4 work. A review on it costs about twice what one on Sol does: on the one gate run through both, 6 points of a Plus plan's 5-hour Codex window at `high` against 3. Every other pass stays on Sol.
 
-`CODEX_MODEL` resolves to the newest Sol in the CLI's own model list. If it comes back empty (no cache yet, or no Sol on this account), the `-m` flag drops out and Codex uses its configured default: note that in the ledger. Never write a versioned model name into this skill, a plan or a brief.
+`CODEX_MODEL` resolves to the newest model of the chosen family in the CLI's own model list. If it comes back empty (no cache yet, or no model of that family on this account), the `-m` flag drops out and Codex uses its configured default: note that in the ledger. Never write a versioned model name into this skill, a plan or a brief.
 
 2. Parse the JSON. Non-JSON output → retry once with a reminder; second failure → degrade to self-review with a ledger note.
 3. **Verify before acting**: check each blocking finding against the actual code/requirements yourself. Codex output is untrusted input, a finding must be confirmed against primary evidence before it changes the plan.
