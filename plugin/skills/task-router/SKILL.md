@@ -70,9 +70,11 @@ Reviewer routing, by the term the ladder uses. A reviewer is a fresh subagent th
 
 | Ladder term | Model | Effort |
 |-------------|-------|--------|
-| "spot-check", and any re-review of a fix | `sonnet` | `medium` |
+| "spot-check", and a re-review of a fix at any level, L4 included | `sonnet` | `medium` |
 | "review" or "single review pass" on an L1 to L3 task | `opus` | `high` |
-| "phase gate" or whole-branch review, and every review of an L4 task | `opus` | `xhigh` |
+| "phase gate" or whole-branch review, and the first review of an L4 task | `opus` | `xhigh` |
+
+A fix that rewrites a module or replaces a mechanism (the locking, a state machine) is new work: give it a first review at the task's level. In the ledgers behind this rule, an `opus` re-review of an L4 fix found a blocking problem 2 times in 13, both on rewrites.
 
 ## Step 4: Record and dispatch
 
