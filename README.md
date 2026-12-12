@@ -56,7 +56,7 @@ Skills trigger by their description, which works most of the time. A standing in
 - python3, 3.8 or newer, for the compaction hooks to save and restore notes. Without it they only shape the summary.
 - Optionally the [Codex CLI](https://github.com/openai/codex), logged in with `codex login`, for the two review skills. Without it they say so and fall back to internal review.
 
-The review skills also use two optional tools. `jq` finds the newest Sol or Astra model in the Codex CLI's model list (Astra for the first pass of a gate, Sol for plan reviews and re-reviews). Without `jq` they use Codex's configured default. `timeout` (or `gtimeout`) cuts off a hung review. Without it a review runs with no cap. To use a different reviewer CLI, edit the two command lines in those skills.
+The review skills also use two optional tools. `jq` finds the newest Sol or Astra model in the Codex CLI's model list (Astra for the first pass of a gate and the first review of a plan with L4 work, Sol for every other review). Without `jq` they use Codex's configured default. `timeout` (or `gtimeout`) cuts off a hung review. Without it a review runs with no cap. To use a different reviewer CLI, edit the two command lines in those skills.
 
 ## The four skills
 

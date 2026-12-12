@@ -33,7 +33,7 @@ Always close stdin (`< /dev/null`) and keep the 20 minute cap. A background `cod
 | First pass of a gate | `astra` | `high`, or `xhigh` for an L4 task or a gate that covers a surface on the project's `l4-examples` line |
 | Re-review after a fix wave or a rebuttal | `sol` | `high` at every level, L4 included |
 
-Astra costs more of the Codex usage window per token than Sol (about double in the one comparison on record), so it runs once per gate, on the pass that reads the whole diff. The re-review checks the fixes against the first pass's findings.
+Astra runs once per gate, on the pass that reads the whole diff. It costs about the same per token as Sol and reads more: on the one gate run through both, the first pass took 6 points of a Plus plan's 5-hour Codex window on Astra at `high` and 16 at `xhigh`, against 3 on Sol at `high`. The re-review checks the fixes against the first pass's findings.
 
 The first pass has no cheaper tier: this skill only fires where risk already justified it. If latency or usage matters, the lever is whether the gate runs (task-router's ladder), never how hard the first pass thinks.
 
