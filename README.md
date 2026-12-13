@@ -1,4 +1,7 @@
-# Belay
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.png">
+  <img alt="Belay: a Claude Code plugin for people who hand work to subagents and run long sessions" src="docs/banner-light.png" width="100%">
+</picture>
 
 [![tests](https://github.com/cwaku/belay/actions/workflows/tests.yml/badge.svg)](https://github.com/cwaku/belay/actions/workflows/tests.yml)
 
