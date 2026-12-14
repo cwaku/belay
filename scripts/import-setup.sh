@@ -45,9 +45,8 @@ SETTINGS="${HOME}/.claude/settings.json"
 
 # Plugins that pair with Belay (matched on the part before '@'):
 #   superpowers, plan-execution discipline the router hooks into
-#   claude-mem , cross-session memory; checkpoints benefit from recall
 #   code-review, the internal review pass the Codex gate runs alongside
-RECOMMENDED=(superpowers claude-mem code-review)
+RECOMMENDED=(superpowers code-review)
 
 MODE="interactive"
 SRC="${ROOT}/my-setup"

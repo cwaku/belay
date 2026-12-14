@@ -257,5 +257,24 @@ class ImportHooksTest(SetupScriptTest):
         self.assertEqual([self.load(b) for b in self.backups()], [original])
 
 
+class ImportPluginsTest(SetupScriptTest):
+
+    def test_recommended_enables_only_the_plugins_that_pair_with_belay(self):
+        src = os.path.join(self.tmp, "dotfiles")
+        self.write_json(os.path.join(src, "plugins.json"), {
+            "enabledPlugins": {
+                "superpowers@claude-plugins-official": True,
+                "code-review@claude-plugins-official": True,
+                "claude-mem@some-marketplace": True,
+                "formatter@some-marketplace": True,
+            },
+            "extraKnownMarketplaces": {}})
+        self.run_script(IMPORT, "--from", src, "--recommended")
+        self.assertEqual(self.load(self.settings)["enabledPlugins"], {
+            "superpowers@claude-plugins-official": True,
+            "code-review@claude-plugins-official": True,
+        })
+
+
 if __name__ == "__main__":
     unittest.main()
