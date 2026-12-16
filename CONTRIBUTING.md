@@ -81,12 +81,16 @@ Write a comment when it tells a maintainer something the code can't: a constrain
 
 Docs only claim what a test or a real run has shown. If you didn't check something, say so in the pull request.
 
+The README is the short version. Details go in `docs/`: `routing.md`, `compaction.md` and `new-machine.md`. If you change a rule in a skill or a limit in a hook, check the page that describes it.
+
+The animation in the README is `docs/demo/demo.html`, and its words come from the session in `docs/demo.md`. Open the page in a browser to watch it. After a change, run `docs/demo/render.sh` to rebuild `docs/demo.gif`. It needs Chromium, Node 22 or newer, and ffmpeg.
+
 ## Pull requests
 
 1. Branch from `main`. One change per pull request.
 2. Add or update tests, and run `python3 -m unittest discover -s tests`.
 3. If the change alters what the plugin does, bump the version in both `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`. Use a minor bump for a new behavior and a patch bump for a fix. Docs and tests alone need no bump.
-4. Update the README or the skill text if what they say is no longer true.
+4. Update the README, the pages in `docs/` or the skill text if what they say is no longer true.
 5. In the description, say what changed and why, how you tested it, and what you didn't test.
 
 CI runs the tests on Linux (Python 3.8 and current) and on macOS with its stock bash 3.2. It has to pass before a merge. Pull requests are squashed into one commit, so the title becomes the commit subject: lower case, plain, and about the change, like `close stdin and add a timeout on the codex review calls`.
