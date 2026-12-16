@@ -1,9 +1,33 @@
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.png">
   <img alt="Belay: a Claude Code plugin for people who hand work to subagents and run long sessions" src="docs/banner-light.png" width="100%">
 </picture>
+</p>
 
-[![tests](https://github.com/cwaku/belay/actions/workflows/tests.yml/badge.svg)](https://github.com/cwaku/belay/actions/workflows/tests.yml)
+<p align="center">
+  <a href="https://github.com/cwaku/belay/actions/workflows/tests.yml"><img alt="tests" src="https://img.shields.io/github/actions/workflow/status/cwaku/belay/tests.yml?branch=main&label=tests&labelColor=2a312e"></a>
+  <a href="https://github.com/cwaku/belay/blob/main/plugin/.claude-plugin/plugin.json"><img alt="version" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fcwaku%2Fbelay%2Fmain%2Fplugin%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&prefix=v&labelColor=2a312e&color=0c7d56"></a>
+  <a href="#the-four-skills"><img alt="4 skills" src="https://img.shields.io/badge/skills-4-0c7d56?labelColor=2a312e"></a>
+  <a href="#design-choices"><img alt="0 daemons" src="https://img.shields.io/badge/daemons-0-0c7d56?labelColor=2a312e"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-0c7d56?labelColor=2a312e"></a>
+</p>
+
+<p align="center">
+  <a href="#install"><img alt="Install in Claude Code" src="https://img.shields.io/badge/install_in-Claude_Code-0c7d56?style=for-the-badge&logo=claude&logoColor=white&labelColor=2a312e"></a>
+  <a href="#what-it-looks-like"><img alt="See the demo" src="https://img.shields.io/badge/see_the-demo-0c7d56?style=for-the-badge&logo=asciinema&logoColor=white&labelColor=2a312e"></a>
+</p>
+
+<p align="center">
+  <b><a href="#the-four-skills">Skills</a></b> ·
+  <b><a href="#compaction-handoff">Compaction handoff</a></b> ·
+  <b><a href="#day-to-day">Day to day</a></b> ·
+  <b><a href="#per-project-setup">Project setup</a></b> ·
+  <b><a href="#moving-to-a-new-machine">New machine</a></b> ·
+  <b><a href="#design-choices">Design choices</a></b>
+</p>
+
+---
 
 Belay is a Claude Code plugin for people who hand work to subagents and run long sessions. It does four things:
 
@@ -204,3 +228,25 @@ CI runs them on Linux and on macOS for every pull request.
 ## License
 
 [MIT](LICENSE)
+
+---
+
+<p align="center">
+  <b><a href="#install">Install</a></b> ·
+  <b><a href="docs/demo.md">Demo transcript</a></b> ·
+  <b><a href="CONTRIBUTING.md">Contributing</a></b> ·
+  <b><a href="SECURITY.md">Security</a></b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/cwaku/belay"><img alt="Star Belay on GitHub" src="https://img.shields.io/badge/star-Belay-0c7d56?logo=github&logoColor=white&labelColor=2a312e"></a>
+  <a href="https://github.com/cwaku"><img alt="Follow @cwaku on GitHub" src="https://img.shields.io/badge/follow-%40cwaku-0c7d56?logo=github&logoColor=white&labelColor=2a312e"></a>
+</p>
+
+<p align="center">
+  <sub>Made by <a href="https://github.com/cwaku">@cwaku</a>, who also makes <a href="https://github.com/cwaku/longhand">Longhand</a>, a Claude Code plugin that makes Claude write like a person.</sub>
+</p>
+
+<p align="center">
+  <sub>Unofficial. Not affiliated with or endorsed by Anthropic.</sub>
+</p>
