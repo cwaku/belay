@@ -146,6 +146,7 @@ Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) sa
 <p align="center">
   <a href="https://github.com/cwaku/belay"><img alt="Star Belay on GitHub" src="https://img.shields.io/badge/star-Belay-0c7d56?logo=github&logoColor=white&labelColor=2a312e"></a>
   <a href="https://github.com/cwaku"><img alt="Follow @cwaku on GitHub" src="https://img.shields.io/badge/follow-%40cwaku-0c7d56?logo=github&logoColor=white&labelColor=2a312e"></a>
+  <a href="https://www.linkedin.com/in/rickymormor/"><img alt="Connect with Ricky Mormor on LinkedIn" src="https://img.shields.io/badge/connect-LinkedIn-0c7d56?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNMiAwaDIwYTIgMiAwIDAgMSAyIDJ2MjBhMiAyIDAgMCAxLTIgMkgyYTIgMiAwIDAgMS0yLTJWMmEyIDIgMCAwIDEgMi0yek00IDl2MTFoMy41Vjl6TTUuNzUgMy42YTIgMiAwIDEgMCAwIDQuMSAyIDIgMCAwIDAgMC00LjF6TTkuNSA5djExSDEzdi01LjVjMC0zIDMuNS0zIDMuNSAwVjIwSDIwdi02LjVjMC01LTUtNS41LTctM1Y5eiIvPjwvc3ZnPg%3D%3D&labelColor=2a312e"></a>
 </p>
 
 <p align="center">
