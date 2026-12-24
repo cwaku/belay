@@ -27,7 +27,7 @@ Priority order:
 - Decisions this wave: <q → choice → why → by user|orchestrator>
 - Validation state: <tests last run, result, command>
 - Reviews: <internal/codex verdicts + open findings>
-- Review ledger: <one line per review this wave: task type, level, reviewer route, blocking findings count>
+- Review ledger: <one line per review this wave: task type, level, reviewer route, confirmed blocking findings count>
 - Next action: <the single next step a resuming session should take>
 ```
 
