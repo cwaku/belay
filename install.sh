@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Belay's plain-copy installer: puts the four skills in ~/.claude/skills and
-# the compaction hooks in ~/.claude/belay/hooks, for setups that skip the
+# the hooks in ~/.claude/belay/hooks, for setups that skip the
 # plugin marketplace route. If CLAUDE_CONFIG_DIR is set, everything goes
 # there instead of ~/.claude.
 # Prefer the plugin install (see README). Don't use both on one machine,
@@ -22,7 +22,7 @@ for skill in task-router codex-plan-review codex-gate-review handoff-checkpoint;
   echo "  ✓ ${skill}"
 done
 
-# The compaction hooks. Belay's entries in settings.json are the ones whose
+# The hooks. Belay's entries in settings.json are the ones whose
 # command points at this script, so a re-run replaces them instead of
 # adding a second set.
 HOOKS_DIR="${CONFIG}/belay/hooks"
@@ -36,7 +36,7 @@ cp -r "${SRC}/plugin/hooks" "$HOOKS_DIR"
 # A clone that has run the tests has Python's cache folder in plugin/hooks.
 rm -rf "${HOOKS_DIR:?}/__pycache__"
 chmod +x "$HOOK_SCRIPT"
-echo "  ✓ compaction hooks in ${HOOKS_DIR}"
+echo "  ✓ hooks in ${HOOKS_DIR}"
 
 PY="$(command -v python3 2>/dev/null || true)"
 # On macOS without the command line tools, /usr/bin/python3 is a stub that
@@ -61,6 +61,12 @@ print_hook_snippet() {
     ],
     "PostCompact": [
       { "hooks": [{ "type": "command", "command": "bash \"${HOOK_SCRIPT}\" save", "timeout": 30 }] }
+    ],
+    "SubagentStop": [
+      { "hooks": [{ "type": "command", "command": "bash \"${HOOK_SCRIPT}\" model-check", "timeout": 30 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "bash \"${HOOK_SCRIPT}\" model-report", "timeout": 30 }] }
     ]
   }
 }
@@ -94,6 +100,8 @@ ours = {
                      entry("restore", "compact")],
     "PreCompact": [entry("instructions")],
     "PostCompact": [entry("save")],
+    "SubagentStop": [entry("model-check")],
+    "Stop": [entry("model-report")],
 }
 
 # Write through a symlink (stow, home-manager) instead of replacing it.

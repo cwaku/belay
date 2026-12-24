@@ -99,6 +99,10 @@ Production projects (T1) get more review at every level, and throwaway ones (T3)
 
 Claude Code replaces a long conversation with a summary, and later with a summary of that summary. Each round loses detail. Belay's hooks ask for a handoff note in every summary and save it to disk. After a compaction they print the earlier notes back: what failed, what to watch out for, what was decided, and your standing instructions in your own words. [Compaction](docs/compaction.md) covers the format and its limits.
 
+### A subagent on another model gets flagged
+
+Claude Code can serve a subagent from a different model than the one it asked for, after a safety flag or an overload. When a subagent stops, a hook compares the two and warns you if they differ. The main session is told too, so it doesn't count the work as done by the model it routed to. [Model check](docs/model-check.md) covers what it can and can't see.
+
 ## Day to day
 
 Prompt the way you always have. Belay acts when work is delegated, and small direct jobs like a one-line fix don't involve it.
@@ -121,6 +125,7 @@ The skills are instructions, so a session can skip one. Saying "use task-router"
 
 - [Routing](docs/routing.md): tiers, levels, reviews, retries and the project config file.
 - [Compaction](docs/compaction.md): what the hooks save and print, and the limits.
+- [Model check](docs/model-check.md): what the subagent model warning catches, and what it misses.
 - [Moving to a new machine](docs/new-machine.md): export your plugins, skills, hooks and `CLAUDE.md`, and restore them elsewhere.
 - [Demo transcript](docs/demo.md): the session behind the animation.
 

@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "belay",
-      "version": "0.13.0",
+      "version": "0.14.0",
       "source": "./plugin",
       "description": "Route every delegated task by risk tier × complexity level, get an independent review at plans and phase gates, keep progress resumable with checkpoints, and carry traps, decisions and standing instructions across compactions"
     }

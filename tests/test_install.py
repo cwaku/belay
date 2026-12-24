@@ -61,11 +61,14 @@ class InstallTest(HookTestCase):
         return [("PostCompact", None, "save"),
                 ("PreCompact", None, "instructions"),
                 ("SessionStart", "compact", "restore"),
-                ("SessionStart", "startup|clear|compact", "instructions")]
+                ("SessionStart", "startup|clear|compact", "instructions"),
+                ("Stop", None, "model-report"),
+                ("SubagentStop", None, "model-check")]
 
     def test_creates_settings_and_copies_hooks(self):
         self.install()
-        for name in ("run-hook.sh", "handoff.py", "compact-instructions.md"):
+        for name in ("run-hook.sh", "handoff.py", "modelcheck.py",
+                     "compact-instructions.md"):
             self.assertTrue(os.path.isfile(
                 os.path.join(self.claude, "belay", "hooks", name)), name)
         self.assertTrue(os.path.isfile(os.path.join(
@@ -112,8 +115,9 @@ class InstallTest(HookTestCase):
         settings = self.load_settings()
         self.assertEqual(settings["model"], "opus")
         self.assertEqual(settings["permissions"], USER_SETTINGS["permissions"])
-        self.assertEqual(settings["hooks"]["Stop"],
-                         USER_SETTINGS["hooks"]["Stop"])
+        self.assertEqual(settings["hooks"]["Stop"][0],
+                         USER_SETTINGS["hooks"]["Stop"][0])
+        self.assertEqual(len(settings["hooks"]["Stop"]), 2)
         self.assertEqual(settings["hooks"]["SessionStart"][0],
                          USER_SETTINGS["hooks"]["SessionStart"][0])
         self.assertEqual(self.belay_commands(settings), self.expected())
@@ -151,6 +155,9 @@ class InstallTest(HookTestCase):
             self.assertEqual(f.read(), original)
         self.assertIn(self.script, out.stdout)
         self.assertIn("PostCompact", out.stdout)
+        self.assertIn("SubagentStop", out.stdout)
+        self.assertIn("model-check", out.stdout)
+        self.assertIn("model-report", out.stdout)
         self.assertTrue(os.path.isfile(self.script))
 
     def test_broken_settings_left_alone(self):
@@ -212,7 +219,7 @@ class InstallTest(HookTestCase):
             settings = json.load(f)
         commands = [h["command"] for groups in settings["hooks"].values()
                     for g in groups for h in g["hooks"]]
-        self.assertEqual(len(commands), 4)
+        self.assertEqual(len(commands), 6)
         for cmd in commands:
             self.assertIn('"%s"' % script, cmd)
         self.assertFalse(os.path.exists(self.claude))

@@ -1,0 +1,46 @@
+# Model check
+
+A subagent doesn't always run on the model it asked for. Claude Code can move a request to another model when a safety classifier flags it, and to a fallback model you've set when the first one is overloaded. The subagent's report reads the same either way, so the session that routed the work can't tell.
+
+Belay checks each subagent when it stops. It reads the subagent's transcript and looks for three things:
+
+- a reply that came from a different model than the one requested
+- replies from more than one model in the same run
+- a reply the model refused
+
+When it finds one, two things happen.
+
+1. It hands Claude Code a warning for you:
+
+   ```
+   Belay: subagent general-purpose (a1b2c3) did not run as routed. Asked for claude-opus-5-6, but 3 of 5 replies came from claude-opus-4-8.
+   ```
+
+2. When the main session next finishes a turn, it gets the same line. It's told to tell you, and not to count that work as done by the model it asked for: it should run the work again or say which model did it.
+
+A clean run prints nothing.
+
+## What was checked
+
+On the author's machine, with Claude Code 2.1.357:
+
+- In a real session, both hooks ran, and a subagent that got the model it asked for produced no output.
+- In a real session with a made-up line waiting, the main session got the line once, reported it, and stopped.
+- The check stayed quiet on 8 real subagent transcripts. It flagged a copy of one after 5 of its lines were edited to name another model.
+
+No real fallback has been caught yet, because none happened. The tests use made-up transcripts in the format 2.1.357 writes. How the warning in step 1 looks on screen hasn't been checked either.
+
+## Limits
+
+- The check compares the model requested with the model that answered. If `opus` points at an older version on your machine, both sides agree and nothing is flagged.
+- Only model IDs that start with `claude-` are compared. IDs in another form, such as `us.anthropic.claude-...`, are skipped.
+- The main session isn't checked. Claude Code shows its own notice when it switches that one.
+- Claude Code's transcript format is internal and can change. If it does, the check goes quiet. It never blocks a subagent or a turn.
+- A subagent that is resumed and stops again is checked again, so the same subagent can be reported twice with different counts.
+- Without python3, nothing is checked.
+
+The line for the main session waits in `~/.claude/belay/handoff/model-check/<session>.txt`, or wherever `CLAUDE_CONFIG_DIR` or `BELAY_HANDOFF_DIR` put the handoff folder. It's deleted as it's handed over. One that is never handed over is deleted after 7 days. Errors go to `errors.log` in the `handoff` folder.
+
+## Stopping the switch
+
+To make Claude Code ask before it switches models on a flagged request, set `"switchModelsOnFlag": false` in your `settings.json`. Claude Code's [docs](https://code.claude.com/docs/en/model-config#automatic-model-fallback) say a flagged subagent then fails with an error and doesn't run on the fallback model. That wasn't tested here.

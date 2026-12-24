@@ -749,7 +749,7 @@ class WrapperFailureTest(HookTestCase):
 
 class HooksJsonTest(HookTestCase):
 
-    def test_registers_the_four_entries(self):
+    def test_registers_the_six_entries(self):
         with open(os.path.join(HOOKS, "hooks.json")) as f:
             hooks = json.load(f)["hooks"]
         commands = {}
@@ -759,13 +759,20 @@ class HooksJsonTest(HookTestCase):
                     commands.setdefault(event, []).append(
                         (group.get("matcher"), h["command"]))
         self.assertEqual(sorted(commands),
-                         ["PostCompact", "PreCompact", "SessionStart"])
+                         ["PostCompact", "PreCompact", "SessionStart", "Stop",
+                          "SubagentStop"])
         start = dict((m, c) for m, c in commands["SessionStart"])
         self.assertTrue(start["startup|clear|compact"].endswith(
             "instructions"))
         self.assertTrue(start["compact"].endswith("restore"))
         self.assertTrue(commands["PreCompact"][0][1].endswith("instructions"))
         self.assertTrue(commands["PostCompact"][0][1].endswith("save"))
+        self.assertEqual(commands["SubagentStop"], [(None, commands[
+            "SubagentStop"][0][1])])
+        self.assertTrue(commands["SubagentStop"][0][1].endswith("model-check"))
+        self.assertEqual(len(commands["Stop"]), 1)
+        self.assertIsNone(commands["Stop"][0][0])
+        self.assertTrue(commands["Stop"][0][1].endswith("model-report"))
         for event in commands:
             for _, cmd in commands[event]:
                 self.assertIn("${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.sh", cmd)
