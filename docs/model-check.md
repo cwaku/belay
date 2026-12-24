@@ -20,7 +20,7 @@ When it finds one, two things happen.
 
 A clean run prints nothing.
 
-The model asked for comes from the first request in the subagent's transcript. Claude Code also writes a requested model on each reply, but after a fallback that field names the fallback model, so the check can't rely on it alone.
+The model asked for comes from the first request in the subagent's transcript. Claude Code also writes a requested model on each reply, but after a fallback that field names the fallback model, so the check can't rely on it alone. A reply is flagged when its model differs from either one.
 
 ## What was checked
 
