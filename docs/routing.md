@@ -44,7 +44,7 @@ Plans get a Codex review on every T1 project, and on T2 when the plan has more t
 
 The first failure on `sonnet`, and the first on `opus`, is retried on the same model with more effort, because that costs much less than a bigger model. If that fails too, the task moves up one level. It also moves up when a review finds a real defect, when the worker says the spec is unclear, or when the diff grows to more than twice the estimate.
 
-A task that is already on `opus` has no bigger model one level up. Whatever the reason it has to move up, it first gets one more try on `opus` at extra high effort. When that fails, it goes once to `fable` at high effort. If that fails too, Belay stops and asks you.
+A task that is already on `opus` has no bigger model one level up. Whatever the reason it has to move up, it first gets one more try on `opus` at extra high effort, unless it has already had one. When that fails, it goes once to `fable` at high effort. If that fails too, Belay stops and asks you.
 
 It works the other way as well. A type of task that passes three reviews in a row with no confirmed blocking findings moves down one level.
 
