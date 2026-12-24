@@ -38,7 +38,11 @@ STALE_SECONDS = 7 * 24 * 3600
 LOCK_WAIT = 3
 # When this run's waiting ends. Set at the first lock that is busy.
 lock_deadline = [None]
-MAX_LINE = 1000
+# A line longer than this is cut, so that one line always fits MAX_OUTPUT.
+MAX_LINE = 6000
+# The cut for a line that still doesn't fit, because JSON writes each of its
+# characters as a six byte escape.
+SHORT_LINE = 1000
 NEW = ".new"
 FOLDER = "model-check"
 INTRO = "Belay model check. These subagents did not run as routed:"
@@ -190,8 +194,8 @@ def take_lock(fd):
             if e.errno not in (errno.EAGAIN, errno.EACCES):
                 return False
             if lock_deadline[0] is None:
-                lock_deadline[0] = time.time() + LOCK_WAIT
-            if time.time() >= lock_deadline[0]:
+                lock_deadline[0] = time.monotonic() + LOCK_WAIT
+            if time.monotonic() >= lock_deadline[0]:
                 raise
         time.sleep(0.01)
 
@@ -328,7 +332,12 @@ def delete_stale():
                 continue
             if not name.endswith(".txt"):
                 continue
-            fd, locked = open_locked(path, os.O_RDONLY)
+            # Read and write, because NFS refuses this lock on a file opened
+            # for reading only.
+            try:
+                fd, locked = open_locked(path, os.O_RDWR)
+            except PermissionError:
+                fd, locked = open_locked(path, os.O_RDONLY)
             if fd is None:
                 continue
             f = os.fdopen(fd)
@@ -391,7 +400,11 @@ def report(data):
     # Duplicates go before the cut, so two long lines that differ only past
     # MAX_LINE both arrive.
     lines = list(dict.fromkeys(ln for ln in lines if ln))
-    out, count = build_report([ln[:MAX_LINE] for ln in lines])
+    shown = [ln[:MAX_LINE] for ln in lines]
+    out, count = build_report(shown)
+    if shown and not count:
+        shown[0] = shown[0][:SHORT_LINE]
+        out, count = build_report(shown)
     rest = lines[count:] if count else []
     # The file changes before anything is printed, so a line can't be
     # delivered twice even when something later in this run fails.

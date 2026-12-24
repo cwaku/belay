@@ -378,6 +378,36 @@ class ModelReportTest(ModelTestCase):
         self.assertEqual(text.count("- Belay: subagent a (x1)"), 2)
         self.assertFalse(os.path.exists(self.pending_dir))
 
+    def test_long_line_arrives_whole(self):
+        line = ("Belay: subagent a (x1) did not run as routed. " + "x" * 1500
+                + " 1 of 2 replies were refusals.")
+        self.put_pending(line + "\n")
+        text = json.loads(
+            self.report().stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("- " + line + "\n", text)
+
+    def test_line_that_json_writes_six_times_longer_still_arrives(self):
+        line = "Belay: subagent a (x1) did not run as routed. " + "\u00e9" * 3000
+        with open(self.pending_file_for_write(), "w", encoding="utf-8") as f:
+            f.write(line + "\n")
+        out = self.report()
+        self.assertLess(len(out.stdout.encode("utf-8")), 8000)
+        text = json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn(line[:1000], text)
+        self.assertFalse(os.path.exists(self.pending_dir))
+
+    def pending_file_for_write(self):
+        os.makedirs(self.pending_dir, exist_ok=True)
+        return self.pending_file()
+
+    def test_read_only_old_file_is_still_deleted(self):
+        self.put_pending(LINE_A + "\n", session="s2")
+        os.chmod(self.pending_file("s2"), 0o400)
+        old = time.time() - 8 * 24 * 3600
+        os.utime(self.pending_file("s2"), (old, old))
+        self.assert_silent(self.report())
+        self.assertFalse(os.path.exists(self.pending_dir))
+
     def test_leftover_from_a_report_that_stopped_halfway_is_deleted(self):
         self.put_pending(LINE_A + "\n", session="s2")
         left = self.pending_file("s2") + ".new"
