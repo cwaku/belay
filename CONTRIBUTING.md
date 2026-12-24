@@ -22,7 +22,7 @@ Open an issue with:
 - what you expected and what happened
 - the exact steps, and your Claude Code version (`claude --version`)
 - your OS, and `bash --version` and `python3 --version` if it involves the hooks or `install.sh`
-- the real error text. For the compaction hooks, that's in `~/.claude/belay/handoff/errors.log`
+- the real error text. For the hooks, that's in `~/.claude/belay/handoff/errors.log`
 
 Saved handoff notes and session transcripts hold your conversations. Don't paste them into an issue. Cut the problem down to a few made-up lines that still show it.
 
@@ -81,7 +81,7 @@ Write a comment when it tells a maintainer something the code can't: a constrain
 
 Docs only claim what a test or a real run has shown. If you didn't check something, say so in the pull request.
 
-The README is the short version. Details go in `docs/`: `routing.md`, `compaction.md` and `new-machine.md`. If you change a rule in a skill or a limit in a hook, check the page that describes it.
+The README is the short version. Details go in `docs/`: `routing.md`, `compaction.md`, `model-check.md` and `new-machine.md`. If you change a rule in a skill or a limit in a hook, check the page that describes it.
 
 The animation in the README is `docs/demo/demo.html`, and its words come from the session in `docs/demo.md`. Open the page in a browser to watch it. After a change, run `docs/demo/render.sh` to rebuild `docs/demo.gif`. It needs Chromium, Node 22 or newer, and ffmpeg.
 
