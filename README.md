@@ -101,7 +101,7 @@ Claude Code replaces a long conversation with a summary, and later with a summar
 
 ### A subagent on another model gets flagged
 
-Claude Code can serve a subagent from a different model than the one it asked for, after a safety flag or an overload. When a subagent stops, a hook compares the two and warns you if they differ. The main session is told too, so it doesn't count the work as done by the model it routed to. [Model check](docs/model-check.md) covers what it can and can't see.
+Claude Code can serve a subagent from a different model than the one it asked for, after a safety flag or an overload. When a subagent stops, a hook compares the two and warns you if they differ. The main session is told too, and asked not to count the work as done by the model it routed to. [Model check](docs/model-check.md) covers what it can and can't see.
 
 ## Day to day
 

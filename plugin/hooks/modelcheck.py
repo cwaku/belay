@@ -32,6 +32,10 @@ from handoff import load_line, notes_root
 # Claude Code replaces hook output over about 10KB with a 2KB preview.
 MAX_OUTPUT = 7800
 STALE_SECONDS = 7 * 24 * 3600
+# How long a hook waits for the pending file's lock. The lock covers one
+# small read, write or delete, so a longer wait means its holder is stuck.
+LOCK_WAIT = 3
+MAX_LINE = 1000
 FOLDER = "model-check"
 INTRO = "Belay model check. These subagents did not run as routed:"
 CLOSING = ("Tell the user in your reply. Don't count that work as done by the"
@@ -49,7 +53,7 @@ def normalize(model):
     if not isinstance(model, str) or len(model) > 200:
         return None
     model = re.sub(r"\[[^\]]*\]$", "", model)
-    model = re.sub(r"-\d{8}$", "", model)
+    model = re.sub(r"[-@]\d{8}$", "", model)
     return model if model.startswith("claude-") else None
 
 
@@ -168,11 +172,30 @@ def make_folder(path):
         pass
 
 
-def open_locked(path, flags):
-    """Opens path and takes its lock. Returns None if the file isn't there,
-    for a call that doesn't create it.
+def take_lock(fd):
+    """True when fd now holds the lock. False where there is no lock to
+    take: no fcntl, or a filesystem that refuses flock. Raises OSError when
+    another hook has held the lock for LOCK_WAIT seconds."""
+    if fcntl is None:
+        return False
+    deadline = time.time() + LOCK_WAIT
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError as e:
+            if e.errno not in (errno.EAGAIN, errno.EACCES):
+                return False
+            if time.time() >= deadline:
+                raise
+        time.sleep(0.01)
 
-    report() deletes the file while it holds the lock. A caller that opened
+
+def open_locked(path, flags):
+    """Opens path and takes its lock. Returns (fd, locked), or (None, False)
+    if the file isn't there, for a call that doesn't create it.
+
+    A hook deletes the file while it holds the lock. A caller that opened
     the file before that and got the lock after it holds a file with no name,
     so the open is tried again until the name and the open file match."""
     for attempt in range(50):
@@ -181,19 +204,18 @@ def open_locked(path, flags):
         except OSError as e:
             missing = isinstance(e, FileNotFoundError)
             if missing and not flags & os.O_CREAT:
-                return None
+                return None, False
             # macOS can answer EINVAL when the folder is removed mid-open.
             if not missing and e.errno != errno.EINVAL:
                 raise
             # report() or delete_stale() removed the empty folder.
             make_folder(path)
             continue
-        if fcntl is None:
-            return fd
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            if not take_lock(fd):
+                return fd, False
             if os.fstat(fd).st_ino == os.stat(path).st_ino:
-                return fd
+                return fd, True
         except FileNotFoundError:
             pass
         except OSError:
@@ -203,9 +225,30 @@ def open_locked(path, flags):
     raise OSError("no lock on %s" % path)
 
 
+def remove_open(f, path, locked):
+    """Deletes path and closes f. Returns False if the delete failed.
+
+    With the lock, the delete comes first, so no other hook can add a line
+    in between. Without it there is nothing to hold, and Windows won't
+    delete a file that is still open."""
+    try:
+        if locked:
+            os.remove(path)
+    except OSError:
+        return False
+    finally:
+        f.close()
+    if not locked:
+        try:
+            os.remove(path)
+        except OSError:
+            return False
+    return True
+
+
 def remember(path, line):
     make_folder(path)
-    fd = open_locked(path, os.O_RDWR | os.O_APPEND | os.O_CREAT)
+    fd, _ = open_locked(path, os.O_RDWR | os.O_APPEND | os.O_CREAT)
     with os.fdopen(fd, "r+", encoding="utf-8", errors="replace") as f:
         if line in f.read().splitlines():
             return
@@ -245,8 +288,18 @@ def delete_stale():
             continue
         path = os.path.join(folder, name)
         try:
-            if os.stat(path).st_mtime < cutoff:
-                os.remove(path)
+            if os.stat(path).st_mtime >= cutoff:
+                continue
+            fd, locked = open_locked(path, os.O_RDONLY)
+            if fd is None:
+                continue
+            f = os.fdopen(fd)
+            # Look again under the lock: a subagent can add a line between
+            # the first look and the delete.
+            if os.fstat(fd).st_mtime < cutoff:
+                remove_open(f, path, locked)
+            else:
+                f.close()
         except OSError:
             pass
     # run-hook.sh skips Python on a Stop while this folder doesn't exist.
@@ -257,19 +310,19 @@ def delete_stale():
 
 
 def build_report(lines):
-    """Keeps lines from the top while the whole output fits MAX_OUTPUT."""
-    lines = list(dict.fromkeys(lines))
-    best = None
+    """Returns (output, count): the hook output, and how many lines from the
+    top it holds. It takes lines while the whole output fits MAX_OUTPUT."""
+    best = None, 0
     for count in range(len(lines) + 1):
         left = len(lines) - count
-        more = ["- and %d more" % left] if left else []
+        more = ["- %d more to follow" % left] if left else []
         text = "\n".join([INTRO] + ["- " + ln for ln in lines[:count]]
                          + more + [CLOSING])
         out = json.dumps({"hookSpecificOutput": {
             "hookEventName": "Stop", "additionalContext": text}})
         if len(out.encode("utf-8")) > MAX_OUTPUT:
             break
-        best = out
+        best = out, count
     return best
 
 
@@ -284,29 +337,43 @@ def report(data):
     if not path:
         return
     try:
-        fd = open_locked(path, os.O_RDONLY)
+        fd, locked = open_locked(path, os.O_RDWR)
     except OSError:
         return
     if fd is None:
         return
     # Read and delete under the lock, so a line that a subagent adds at the
     # same moment lands either in this read or in a new file for next time.
-    with os.fdopen(fd, encoding="utf-8", errors="replace") as f:
-        lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
-        # Delete before printing, so a line can't be delivered twice even
-        # when something later in this run fails.
+    f = os.fdopen(fd, "r+", encoding="utf-8", errors="replace")
+    try:
+        lines = [ln.strip()[:MAX_LINE] for ln in f.read().splitlines()]
+    except OSError:
+        f.close()
+        return
+    lines = list(dict.fromkeys(ln for ln in lines if ln))
+    out, count = build_report(lines)
+    rest = lines[count:] if count else []
+    # The file changes before anything is printed, so a line can't be
+    # delivered twice even when something later in this run fails.
+    if rest:
+        # More lines than one hook output holds. The rest stay for the next
+        # turn's Stop.
         try:
-            os.remove(path)
+            f.seek(0)
+            f.truncate()
+            f.write("\n".join(rest) + "\n")
         except OSError:
             return
-    try:
-        os.rmdir(os.path.dirname(path))
-    except OSError:
-        pass
-    if not lines:
-        return
-    out = build_report(lines)
-    if out:
+        finally:
+            f.close()
+    else:
+        if not remove_open(f, path, locked):
+            return
+        try:
+            os.rmdir(os.path.dirname(path))
+        except OSError:
+            pass
+    if out and count:
         sys.stdout.write(out + "\n")
 
 

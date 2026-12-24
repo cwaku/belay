@@ -1,10 +1,21 @@
+import contextlib
+import errno
+import io
 import json
 import os
 import stat
+import sys
+import threading
 import time
 import unittest
+from unittest import mock
 
-from support import HookTestCase
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
+from support import HOOKS, HookTestCase
 import test_handoff
 
 ASKED = "claude-opus-5-6"
@@ -162,6 +173,11 @@ class ModelCheckTest(ModelTestCase):
             " Asked for claude-opus-5-6, but 1 of 3 replies came from"
             " claude-opus-4-8. 1 of 3 replies were refusals.")
         self.assertEqual(json.loads(out.stdout), {"systemMessage": expected})
+
+    def test_google_cloud_date_suffix_is_not_a_mismatch(self):
+        out = self.check([request("claude-haiku-4-5@20251001"),
+                          reply("claude-haiku-4-5-20251001")])
+        self.assert_silent_and_clean(out)
 
     def test_suffixes_are_not_a_mismatch(self):
         lines = [reply("claude-opus-4-6", "claude-opus-4-6[1m]"),
@@ -333,6 +349,26 @@ class ModelReportTest(ModelTestCase):
         self.assertIn(lines[0], text)
         self.assertTrue(text.endswith("did it."))
 
+    def test_lines_over_the_cap_come_on_the_next_report(self):
+        lines = ["Belay: subagent %s (id%d) did not run as routed. %s"
+                 % ("t" * 60, i, "x" * 150) for i in range(60)]
+        self.put_pending("\n".join(lines) + "\n")
+        seen = []
+        for turn in range(5):
+            out = self.report()
+            if not out.stdout:
+                break
+            text = json.loads(
+                out.stdout)["hookSpecificOutput"]["additionalContext"]
+            got = [ln[2:] for ln in text.splitlines() if ln[2:] in lines]
+            self.assertTrue(got)
+            left = len(lines) - len(seen) - len(got)
+            self.assertEqual("- %d more to follow" % left in text, left > 0)
+            seen += got
+        self.assertEqual(seen, lines)
+        self.assertGreater(turn, 1)
+        self.assertFalse(os.path.exists(self.pending_dir))
+
     def test_old_files_are_deleted_and_never_printed(self):
         self.put_pending(LINE_B + "\n", session="old")
         old = time.time() - 8 * 86400
@@ -360,3 +396,131 @@ class ModelReportTest(ModelTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(fcntl is None, "no flock on this system")
+class ModelLockTest(ModelTestCase):
+
+    def report(self, **extra):
+        data = {"session_id": "s1", "stop_hook_active": False}
+        data.update(extra)
+        return self.run_hook("model-report", data)
+
+    def hold(self):
+        self.put_pending(LINE_A + "\n")
+        fd = os.open(self.pending_file(), os.O_RDWR | os.O_APPEND)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return fd
+
+    def test_check_waits_for_a_report_that_holds_the_file(self):
+        # A report has read the file and is about to delete it. The line
+        # from a subagent that stops now must land in a new file.
+        fd = self.hold()
+        self.write_transcript([request(ASKED), reply(SERVED, SERVED)])
+        done = []
+        worker = threading.Thread(target=lambda: done.append(
+            self.run_hook("model-check", self.stop_payload())))
+        worker.start()
+        time.sleep(1)
+        self.assertEqual(done, [])
+        os.remove(self.pending_file())
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        worker.join(20)
+        self.assertEqual(done[0].returncode, 0)
+        self.assertIn("claude-opus-4-8", self.read_pending())
+        self.assertNotIn(LINE_A, self.read_pending())
+
+    def test_report_waits_for_a_check_that_holds_the_file(self):
+        fd = self.hold()
+        done = []
+        worker = threading.Thread(target=lambda: done.append(self.report()))
+        worker.start()
+        time.sleep(1)
+        self.assertEqual(done, [])
+        os.write(fd, (LINE_B + "\n").encode())
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        worker.join(20)
+        self.assertIn(LINE_A, done[0].stdout)
+        self.assertIn(LINE_B, done[0].stdout)
+
+    def test_stuck_lock_holder_does_not_hang_either_hook(self):
+        self.hold()
+        started = time.time()
+        out = self.check([request(ASKED), reply(SERVED, SERVED)])
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("systemMessage", out.stdout)
+        self.assert_silent(self.report())
+        self.assertLess(time.time() - started, 20)
+        self.assertEqual(self.read_pending(), LINE_A + "\n")
+
+    def test_old_file_is_left_alone_while_another_hook_holds_it(self):
+        self.hold()
+        old = time.time() - 8 * 24 * 3600
+        os.utime(self.pending_file(), (old, old))
+        self.assert_silent(self.report(session_id="s2"))
+        self.assertTrue(os.path.exists(self.pending_file()))
+
+
+class ModelNoLockTest(ModelTestCase):
+    """Runs the hook code in this process, to stand in for systems where
+    the lock can't be taken."""
+
+    def setUp(self):
+        super(ModelNoLockTest, self).setUp()
+        sys.path.insert(0, HOOKS)
+        self.addCleanup(sys.path.remove, HOOKS)
+        import modelcheck
+        self.mc = modelcheck
+        patcher = mock.patch.dict(os.environ, self.env(), clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def round_trip(self):
+        self.write_transcript([request(ASKED), reply(SERVED, SERVED)])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.mc.check(self.stop_payload())
+        self.assertIn("systemMessage", out.getvalue())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.mc.report({"session_id": "s1"})
+        self.assertIn("claude-opus-4-8", out.getvalue())
+        self.assertFalse(os.path.exists(self.pending_dir))
+
+    def test_without_fcntl_where_an_open_file_cannot_be_deleted(self):
+        # Windows refuses to delete a file that is still open.
+        opened = {}
+        real_open, real_remove = os.open, os.remove
+
+        def tracking_open(path, *args, **kwargs):
+            fd = real_open(path, *args, **kwargs)
+            opened[fd] = str(path)
+            return fd
+
+        def strict_remove(path):
+            for fd, name in opened.items():
+                if name != str(path):
+                    continue
+                try:
+                    os.fstat(fd)
+                except OSError:
+                    continue
+                raise PermissionError(errno.EACCES, "in use", path)
+            return real_remove(path)
+
+        with mock.patch.object(self.mc, "fcntl", None), \
+                mock.patch.object(os, "open", tracking_open), \
+                mock.patch.object(os, "remove", strict_remove):
+            self.round_trip()
+
+    def test_filesystem_that_refuses_flock(self):
+        class Refuses(object):
+            LOCK_EX, LOCK_NB = 2, 4
+
+            @staticmethod
+            def flock(fd, how):
+                raise OSError(errno.ENOTSUP, "Operation not supported")
+
+        with mock.patch.object(self.mc, "fcntl", Refuses):
+            self.round_trip()

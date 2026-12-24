@@ -30,7 +30,7 @@ On the author's machine, with Claude Code 2.1.357:
 - In a real session with a made-up line waiting, the main session got the line once, reported it, and stopped.
 - The check stayed quiet on 8 real subagent transcripts. It flagged a copy of one after 5 of its lines were edited to name another model.
 - Against a mock API on localhost that answers the first request with a model-not-found error, Claude Code fell back from `claude-opus-5-6` to `claude-opus-4-8`. The check flagged the subagent, and the main session got the line once.
-- Against the same mock, a subagent that fell back partway through a run was flagged as having replies from more than one model.
+- Against the same mock, a subagent that fell back partway through a run was flagged: 1 of its 2 replies came from the fallback model.
 - With 4 subagent checks and 2 reports running at once, 600 warnings were written and 600 were delivered, in each of three runs.
 
 No real fallback has been caught yet, because none happened. A mock API makes Claude Code treat the connection as a gateway, so a fallback on Anthropic's own API may be recorded differently.
@@ -47,6 +47,10 @@ The refusal check has not fired on anything Claude Code wrote. In the mock runs,
 - The main session isn't checked. Claude Code shows its own notice when it switches that one.
 - Claude Code's transcript format is internal and can change. If it does, the check goes quiet. It never blocks a subagent or a turn.
 - A subagent that is resumed and stops again is checked again, so the same subagent can be reported twice with different counts.
+- A subagent resumed after an alias such as `opus` has moved to a newer model is flagged, and the line says it asked for the older one. The model asked for is read once, from the first request.
+- One message to the main session holds about 7,800 bytes. Lines past that wait for the end of the next turn, and the message says how many.
+- A hook waits up to 3 seconds for another hook to finish with the waiting file. After that the check still warns you but leaves no line for the main session, and the report tries again at the end of the next turn.
+- On a system with no file lock (Windows, or a filesystem that refuses `flock`), a line added while the report runs can be lost. That path is tested with a stand-in and has not run on Windows.
 - Without python3, nothing is checked.
 
 The line for the main session waits in `~/.claude/belay/handoff/model-check/<session>.txt`, or wherever `CLAUDE_CONFIG_DIR` or `BELAY_HANDOFF_DIR` put the handoff folder. It's deleted as it's handed over. One that is never handed over is deleted after 7 days. Errors go to `errors.log` in the `handoff` folder.
