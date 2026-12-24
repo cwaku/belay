@@ -32,11 +32,13 @@ The orchestrator plans, writes briefs, rules on findings and keeps the checkpoin
 
 | Tier | Session model |
 |------|---------------|
-| T1 | `fable` |
+| T1 | `opus` |
 | T2 | `opus` |
 | T3 | `sonnet` |
 
 The order is `sonnet`, then `opus`, then `fable`. If the session runs above its row, say so once in one line and carry on. The user's choice of model always wins.
+
+No tier has `fable` as its row. It is the user's pick for a session that runs unattended for hours, and the last rung of escalation, below.
 
 Orchestrator-direct work is for L4, or for a task of about five edits or fewer. Anything larger at L1 to L3 goes to a worker at the routed model, even when doing it inline looks faster.
 
@@ -80,11 +82,14 @@ A fix that rewrites a module or replaces a mechanism (the locking, a state machi
 
 Record `level`, `route`, and `tier` in the task brief (or task list item) before dispatching, so routing is auditable. Pass `model` and `effort` explicitly on the Agent/Workflow call.
 
-After each review, add one line to the checkpoint's review ledger: task type, level, reviewer route, number of blocking findings.
+Check each blocking finding from a reviewer against the code before acting on it: only a confirmed finding starts a fix wave, escalates a task or goes on the ledger.
+
+After each review, add one line to the checkpoint's review ledger: task type, level, reviewer route, number of confirmed blocking findings.
 
 ## Escalation and downgrade
 
-- **Effort first, model second.** On the worker's *first* failure against acceptance criteria, retry the same model one effort tier up (`low`→`medium`→`high`), an effort bump is far cheaper than a model jump and often sufficient.
-- **Escalate one level** (model jump) when: the effort-bumped retry also fails; the diff grows >2× the estimate; the worker reports material spec ambiguity; review finds a correctness (not style) defect. Record `escalated_from`.
-- **Downgrade one level** for a task type after it passes 3 consecutive reviews/gates with zero findings at its current level. Count them from the review ledger, not from memory.
+- **Effort first, model second.** On the worker's *first* failure against acceptance criteria on `sonnet`, and again on `opus`, retry the same model one effort tier up (`low`→`medium`→`high`→`xhigh`), an effort bump is far cheaper than a model jump and often sufficient.
+- **Escalate one level** (model jump) when: the effort-bumped retry also fails; the diff grows >2× the estimate; the worker reports material spec ambiguity; review finds a confirmed correctness (not style) defect. Record `escalated_from`.
+- **Above `opus` is `fable`.** A worker already on `opus` has no bigger model one level up, so any trigger above gets it one retry on `opus` at `xhigh` first. When that retry fails too, or the worker was already at `xhigh`, send the task once to a `fable` worker at `high`, at the same level and review. If that fails too, stop: the user decides.
+- **Downgrade one level** for a task type after it passes 3 consecutive reviews/gates with zero confirmed blocking findings at its current level. Count them from the review ledger, not from memory.
 - Duplicate-implementation (two independent workers, compare outputs) is an L4/T1-only tactic, never use it for deterministic tasks.
