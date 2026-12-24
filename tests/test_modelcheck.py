@@ -22,6 +22,10 @@ def reply(model, requested=None, stop="end_turn", mid=None):
     return json.dumps(obj)
 
 
+def request(model):
+    return json.dumps({"type": "api-request", "params": {"model": model}})
+
+
 class ModelTestCase(HookTestCase):
 
     def setUp(self):
@@ -111,6 +115,42 @@ class ModelCheckTest(ModelTestCase):
             "Belay: subagent general-purpose (a1b2c3) did not run as routed."
             " 1 of 2 replies were refusals.")
         self.assertEqual(json.loads(out.stdout), {"systemMessage": expected})
+
+    def test_fallback_on_the_first_request(self):
+        # What 2.1.357 writes: the reply's requestedModel already names the
+        # fallback, and only the first request line has the model asked for.
+        lines = [request(ASKED), request(SERVED), reply(SERVED, SERVED)]
+        out = self.check(lines)
+        self.assertEqual(
+            json.loads(out.stdout)["systemMessage"],
+            "Belay: subagent general-purpose (a1b2c3) did not run as routed."
+            " Asked for claude-opus-5-6, but 1 of 1 replies came from"
+            " claude-opus-4-8.")
+
+    def test_request_line_that_matches_every_reply(self):
+        out = self.check([request(ASKED), reply(ASKED, ASKED), request(ASKED),
+                          reply(ASKED, ASKED)])
+        self.assert_silent_and_clean(out)
+
+    def test_only_the_first_request_line_is_the_model_asked_for(self):
+        out = self.check([request(ASKED), request(SERVED),
+                          reply(ASKED, ASKED)])
+        self.assert_silent_and_clean(out)
+
+    def test_refusal_with_a_model_field_that_is_not_a_claude_id(self):
+        for model in ("<synthetic>", "us.anthropic.claude-opus-5-6", None):
+            lines = [reply(ASKED, ASKED), reply(model, stop="refusal")]
+            out = self.check(lines)
+            self.assertEqual(
+                json.loads(out.stdout)["systemMessage"],
+                "Belay: subagent general-purpose (a1b2c3) did not run as"
+                " routed. 1 of 2 replies were refusals.", model)
+
+    def test_long_run_of_brackets_in_a_model_field_is_skipped_quickly(self):
+        started = time.time()
+        out = self.check([reply("claude-" + "[" * 400000, ASKED)])
+        self.assert_silent_and_clean(out)
+        self.assertLess(time.time() - started, 10)
 
     def test_lines_that_share_a_message_id_are_one_reply(self):
         lines = ([reply(ASKED, ASKED, mid="m1")] * 3
@@ -253,6 +293,16 @@ class ModelReportTest(ModelTestCase):
         self.assertFalse(os.path.exists(self.pending_file()))
         self.assertFalse(os.path.exists(self.pending_dir))
         self.assert_silent(self.report())
+
+    def test_line_added_after_a_report_waits_for_the_next_one(self):
+        self.put_pending(LINE_A + "\n")
+        self.assertIn(LINE_A, self.report().stdout)
+        self.assertFalse(os.path.exists(self.pending_dir))
+        self.write_transcript([request(ASKED), reply(SERVED, SERVED)])
+        self.run_hook("model-check", self.stop_payload())
+        out = self.report()
+        self.assertIn("claude-opus-4-8", out.stdout)
+        self.assertNotIn(LINE_A, out.stdout)
 
     def test_other_sessions_file_is_left_alone(self):
         self.put_pending(LINE_A + "\n", session="other")

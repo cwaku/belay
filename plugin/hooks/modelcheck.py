@@ -14,12 +14,18 @@ read fails quietly.
 Standard library only. Must run on Python 3.8.
 """
 
+import errno
 import json
 import os
 import re
 import sys
 import time
 import traceback
+
+try:
+    import fcntl
+except ImportError:  # No fcntl on Windows: the pending file goes unlocked.
+    fcntl = None
 
 from handoff import load_line, notes_root
 
@@ -39,7 +45,8 @@ def log_error():
 
 def normalize(model):
     """Returns a bare claude-* ID, or None when the value should be ignored."""
-    if not isinstance(model, str):
+    # The first pattern below is quadratic on a long run of "[".
+    if not isinstance(model, str) or len(model) > 200:
         return None
     model = re.sub(r"\[[^\]]*\]$", "", model)
     model = re.sub(r"-\d{8}$", "", model)
@@ -61,9 +68,23 @@ def scan(path):
     mismatch_served = set()
     counted = set()
     refused = set()
+    asked = None
+    asked_known = False
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             for raw in f:
+                # The first request line holds the model the subagent was
+                # started with. After a fallback Claude Code writes the
+                # fallback model into each reply's requestedModel, so a run
+                # that fell back on its first request agrees with itself.
+                if not asked_known and '"api-request"' in raw:
+                    obj = load_line(raw)
+                    if isinstance(obj, dict) and obj.get("type") == "api-request":
+                        asked_known = True
+                        params = obj.get("params")
+                        if isinstance(params, dict):
+                            asked = normalize(params.get("model"))
+                        continue
                 if '"assistant"' not in raw:
                     continue
                 obj = load_line(raw)
@@ -73,7 +94,11 @@ def scan(path):
                 if not isinstance(message, dict):
                     continue
                 served = normalize(message.get("model"))
-                if served is None:
+                is_refusal = message.get("stop_reason") == "refusal"
+                # A refusal counts whatever its model field holds: Claude
+                # Code can write a placeholder there, and other providers
+                # use IDs that don't start with claude-.
+                if served is None and not is_refusal:
                     continue
                 # Claude Code writes one line per content block, so several
                 # lines can be the same reply. A line with no id counts alone.
@@ -83,14 +108,15 @@ def scan(path):
                 if reply is None or reply not in counted:
                     counted.add(reply)
                     total += 1
-                    served_counts[served] = served_counts.get(served, 0) + 1
-                    wanted = normalize(obj.get("requestedModel"))
-                    if wanted is not None and wanted != served:
-                        mismatches += 1
-                        requested_ids.add(wanted)
-                        mismatch_served.add(served)
-                if (message.get("stop_reason") == "refusal"
-                        and (reply is None or reply not in refused)):
+                    if served is not None:
+                        served_counts[served] = served_counts.get(served, 0) + 1
+                        wanted = {asked, normalize(obj.get("requestedModel"))}
+                        wanted -= {None, served}
+                        if wanted:
+                            mismatches += 1
+                            requested_ids |= wanted
+                            mismatch_served.add(served)
+                if is_refusal and (reply is None or reply not in refused):
                     refused.add(reply)
                     refusals += 1
     except OSError:
@@ -133,17 +159,56 @@ def pending_path(session):
     return os.path.join(notes_root(), FOLDER, name + ".txt")
 
 
-def remember(path, line):
-    folder = os.path.dirname(path)
-    os.makedirs(folder, mode=0o700, exist_ok=True)
+def make_folder(path):
+    # makedirs can fail when another hook removes the folder halfway
+    # through. The open that follows finds out and tries again.
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            if line in f.read().splitlines():
-                return
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     except OSError:
         pass
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as f:
+
+
+def open_locked(path, flags):
+    """Opens path and takes its lock. Returns None if the file isn't there,
+    for a call that doesn't create it.
+
+    report() deletes the file while it holds the lock. A caller that opened
+    the file before that and got the lock after it holds a file with no name,
+    so the open is tried again until the name and the open file match."""
+    for attempt in range(50):
+        try:
+            fd = os.open(path, flags, 0o600)
+        except OSError as e:
+            missing = isinstance(e, FileNotFoundError)
+            if missing and not flags & os.O_CREAT:
+                return None
+            # macOS can answer EINVAL when the folder is removed mid-open.
+            if not missing and e.errno != errno.EINVAL:
+                raise
+            # report() or delete_stale() removed the empty folder.
+            make_folder(path)
+            continue
+        if fcntl is None:
+            return fd
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            if os.fstat(fd).st_ino == os.stat(path).st_ino:
+                return fd
+        except FileNotFoundError:
+            pass
+        except OSError:
+            os.close(fd)
+            raise
+        os.close(fd)
+    raise OSError("no lock on %s" % path)
+
+
+def remember(path, line):
+    make_folder(path)
+    fd = open_locked(path, os.O_RDWR | os.O_APPEND | os.O_CREAT)
+    with os.fdopen(fd, "r+", encoding="utf-8", errors="replace") as f:
+        if line in f.read().splitlines():
+            return
         f.write(line + "\n")
 
 
@@ -219,22 +284,27 @@ def report(data):
     if not path:
         return
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
+        fd = open_locked(path, os.O_RDONLY)
     except OSError:
         return
-    if not lines:
+    if fd is None:
         return
-    # Delete before printing, so a line can't be delivered twice even when
-    # something later in this run fails.
-    try:
-        os.remove(path)
-    except OSError:
-        return
+    # Read and delete under the lock, so a line that a subagent adds at the
+    # same moment lands either in this read or in a new file for next time.
+    with os.fdopen(fd, encoding="utf-8", errors="replace") as f:
+        lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
+        # Delete before printing, so a line can't be delivered twice even
+        # when something later in this run fails.
+        try:
+            os.remove(path)
+        except OSError:
+            return
     try:
         os.rmdir(os.path.dirname(path))
     except OSError:
         pass
+    if not lines:
+        return
     out = build_report(lines)
     if out:
         sys.stdout.write(out + "\n")
