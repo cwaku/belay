@@ -32,10 +32,14 @@ from handoff import load_line, notes_root
 # Claude Code replaces hook output over about 10KB with a 2KB preview.
 MAX_OUTPUT = 7800
 STALE_SECONDS = 7 * 24 * 3600
-# How long a hook waits for the pending file's lock. The lock covers one
-# small read, write or delete, so a longer wait means its holder is stuck.
+# How long one run of a hook waits for locks, added up over every file it
+# opens. A lock covers one small read, write or delete, so a longer wait
+# means its holder is stuck. Claude Code stops the hook at 30 seconds.
 LOCK_WAIT = 3
+# When this run's waiting ends. Set at the first lock that is busy.
+lock_deadline = [None]
 MAX_LINE = 1000
+NEW = ".new"
 FOLDER = "model-check"
 INTRO = "Belay model check. These subagents did not run as routed:"
 CLOSING = ("Tell the user in your reply. Don't count that work as done by the"
@@ -175,10 +179,9 @@ def make_folder(path):
 def take_lock(fd):
     """True when fd now holds the lock. False where there is no lock to
     take: no fcntl, or a filesystem that refuses flock. Raises OSError when
-    another hook has held the lock for LOCK_WAIT seconds."""
+    this run has waited LOCK_WAIT seconds for locks."""
     if fcntl is None:
         return False
-    deadline = time.time() + LOCK_WAIT
     while True:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -186,7 +189,9 @@ def take_lock(fd):
         except OSError as e:
             if e.errno not in (errno.EAGAIN, errno.EACCES):
                 return False
-            if time.time() >= deadline:
+            if lock_deadline[0] is None:
+                lock_deadline[0] = time.time() + LOCK_WAIT
+            if time.time() >= lock_deadline[0]:
                 raise
         time.sleep(0.01)
 
@@ -246,6 +251,34 @@ def remove_open(f, path, locked):
     return True
 
 
+def replace_open(f, path, locked, lines):
+    """Puts lines in path in place of what it holds, and closes f. Returns
+    False, with path as it was, if that failed.
+
+    The lines go to a second file that then takes path's name, so a full
+    disk can't leave path empty. A hook waiting for the lock sees that the
+    name now points at another file and opens that one."""
+    new = path + NEW
+    try:
+        fd = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write("\n".join(lines) + "\n")
+        # As in remove_open(): keep the lock across the swap, and where
+        # there is none, close first for Windows.
+        if not locked:
+            f.close()
+        os.replace(new, path)
+        return True
+    except OSError:
+        try:
+            os.remove(new)
+        except OSError:
+            pass
+        return False
+    finally:
+        f.close()
+
+
 def remember(path, line):
     make_folder(path)
     fd, _ = open_locked(path, os.O_RDWR | os.O_APPEND | os.O_CREAT)
@@ -284,11 +317,16 @@ def delete_stale():
     except OSError:
         return
     for name in names:
-        if not name.endswith(".txt"):
-            continue
         path = os.path.join(folder, name)
         try:
             if os.stat(path).st_mtime >= cutoff:
+                continue
+            # What a report left behind when it stopped halfway through
+            # replace_open(). No hook opens these, so they need no lock.
+            if name.endswith(NEW):
+                os.remove(path)
+                continue
+            if not name.endswith(".txt"):
                 continue
             fd, locked = open_locked(path, os.O_RDONLY)
             if fd is None:
@@ -346,26 +384,22 @@ def report(data):
     # same moment lands either in this read or in a new file for next time.
     f = os.fdopen(fd, "r+", encoding="utf-8", errors="replace")
     try:
-        lines = [ln.strip()[:MAX_LINE] for ln in f.read().splitlines()]
+        lines = [ln.strip() for ln in f.read().splitlines()]
     except OSError:
         f.close()
         return
+    # Duplicates go before the cut, so two long lines that differ only past
+    # MAX_LINE both arrive.
     lines = list(dict.fromkeys(ln for ln in lines if ln))
-    out, count = build_report(lines)
+    out, count = build_report([ln[:MAX_LINE] for ln in lines])
     rest = lines[count:] if count else []
     # The file changes before anything is printed, so a line can't be
     # delivered twice even when something later in this run fails.
     if rest:
         # More lines than one hook output holds. The rest stay for the next
         # turn's Stop.
-        try:
-            f.seek(0)
-            f.truncate()
-            f.write("\n".join(rest) + "\n")
-        except OSError:
+        if not replace_open(f, path, locked, rest):
             return
-        finally:
-            f.close()
     else:
         if not remove_open(f, path, locked):
             return

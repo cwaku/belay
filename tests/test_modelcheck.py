@@ -369,6 +369,24 @@ class ModelReportTest(ModelTestCase):
         self.assertGreater(turn, 1)
         self.assertFalse(os.path.exists(self.pending_dir))
 
+    def test_long_lines_that_differ_past_the_cut_both_arrive(self):
+        lines = ["Belay: subagent a (x1) did not run as routed. "
+                 + "x" * 1400 + tail for tail in ("one", "two")]
+        self.put_pending("\n".join(lines) + "\n")
+        text = json.loads(
+            self.report().stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(text.count("- Belay: subagent a (x1)"), 2)
+        self.assertFalse(os.path.exists(self.pending_dir))
+
+    def test_leftover_from_a_report_that_stopped_halfway_is_deleted(self):
+        self.put_pending(LINE_A + "\n", session="s2")
+        left = self.pending_file("s2") + ".new"
+        os.rename(self.pending_file("s2"), left)
+        old = time.time() - 8 * 24 * 3600
+        os.utime(left, (old, old))
+        self.assert_silent(self.report())
+        self.assertFalse(os.path.exists(self.pending_dir))
+
     def test_old_files_are_deleted_and_never_printed(self):
         self.put_pending(LINE_B + "\n", session="old")
         old = time.time() - 8 * 86400
@@ -392,10 +410,6 @@ class ModelReportTest(ModelTestCase):
         os.utime(self.pending_file("old"), (old, old))
         self.assert_silent(self.report())
         self.assertFalse(os.path.exists(self.pending_dir))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 @unittest.skipIf(fcntl is None, "no flock on this system")
@@ -453,6 +467,19 @@ class ModelLockTest(ModelTestCase):
         self.assert_silent(self.report())
         self.assertLess(time.time() - started, 20)
         self.assertEqual(self.read_pending(), LINE_A + "\n")
+
+    def test_many_held_old_files_share_one_wait(self):
+        old = time.time() - 8 * 24 * 3600
+        for i in range(5):
+            name = "old%d" % i
+            self.put_pending(LINE_A + "\n", session=name)
+            fd = os.open(self.pending_file(name), os.O_RDWR)
+            self.addCleanup(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            os.utime(self.pending_file(name), (old, old))
+        started = time.time()
+        self.assert_silent(self.report())
+        self.assertLess(time.time() - started, 10)
 
     def test_old_file_is_left_alone_while_another_hook_holds_it(self):
         self.hold()
@@ -524,3 +551,23 @@ class ModelNoLockTest(ModelTestCase):
 
         with mock.patch.object(self.mc, "fcntl", Refuses):
             self.round_trip()
+
+    def test_failed_write_of_the_held_over_lines_keeps_every_line(self):
+        lines = ["Belay: subagent %s (id%d) did not run as routed. %s"
+                 % ("t" * 60, i, "x" * 150) for i in range(60)]
+        self.put_pending("\n".join(lines) + "\n")
+
+        def full_disk(*args):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        out = io.StringIO()
+        with mock.patch.object(os, "replace", full_disk), \
+                contextlib.redirect_stdout(out):
+            self.mc.report({"session_id": "s1"})
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(self.read_pending().splitlines(), lines)
+        self.assertEqual(os.listdir(self.pending_dir), ["s1.txt"])
+
+
+if __name__ == "__main__":
+    unittest.main()
