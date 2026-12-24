@@ -36,17 +36,23 @@ The model and the effort are both set on every call, so a worker doesn't inherit
 
 Reviewers are fresh subagents that didn't write the work, and they're routed too. A spot-check runs on `sonnet` at medium effort. A full review runs on `opus` at high effort, or extra high for a phase gate or the first review of an L4 task.
 
+A reviewer's blocking finding is checked against the code before anything is done about it. Only confirmed findings start a fix or go on the review ledger.
+
 Plans get a Codex review on every T1 project, and on T2 when the plan has more than one phase.
 
 ## When a worker fails
 
-The first failure is retried on the same model with more effort, because that costs much less than a bigger model. If that fails too, the task moves up one level. It also moves up when a review finds a real defect, when the worker says the spec is unclear, or when the diff grows to more than twice the estimate.
+The first failure on `sonnet`, and the first on `opus`, is retried on the same model with more effort, because that costs much less than a bigger model. If that fails too, the task moves up one level. It also moves up when a review finds a real defect, when the worker says the spec is unclear, or when the diff grows to more than twice the estimate.
 
-It works the other way as well. A type of task that passes three reviews in a row with no findings moves down one level.
+A task that is already on `opus` has no bigger model one level up. Whatever the reason it has to move up, it first gets one more try on `opus` at extra high effort. When that fails, it goes once to `fable` at high effort. If that fails too, Belay stops and asks you.
+
+It works the other way as well. A type of task that passes three reviews in a row with no confirmed blocking findings moves down one level.
 
 ## Session model
 
-Belay compares your session's model to the tier: `fable` for T1, `opus` for T2, `sonnet` for T3. If you're running above that, it says so once and carries on. It never switches the model.
+Belay compares your session's model to the tier: `opus` for T1 and T2, `sonnet` for T3. If you're running above that, it says so once and carries on. It never switches the model.
+
+`fable` isn't on that list. Anthropic's [advice on choosing a model](https://platform.claude.com/docs/en/about-claude/models/choosing-a-model) is to start on Opus and move to Fable when Opus at its highest effort still falls short. So Belay keeps `fable` for a task that has already failed on `opus`, and for a session you choose to leave running for hours.
 
 ## The project file
 
