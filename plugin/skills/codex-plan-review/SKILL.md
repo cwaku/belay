@@ -1,6 +1,6 @@
 ---
 name: codex-plan-review
-description: Use after writing an implementation plan and before dispatching any work, on T1 projects (always) and multi-phase T2 plans, sends the plan to Codex CLI for independent review, capped at 4 passes.
+description: Use after writing an implementation plan and before dispatching any work, on T1 projects (always) and multi-phase T2 plans, sends the plan to Codex CLI for independent review, capped at 2 passes.
 ---
 
 # Codex Plan Review
@@ -12,6 +12,7 @@ Independent (non-Anthropic) review of a plan **before** any implementation is di
 - `codex` CLI available (`which codex`). If missing or failing: note "Codex unavailable, plan self-reviewed only" in the plan/ledger and proceed. A Codex outage must never block work.
 - A written plan file with explicit acceptance criteria. If the plan lacks acceptance criteria, add them first, Codex reviews against criteria, not vibes.
 - Every plan step names the file and the function, module or migration it changes, and you have opened each one. A step like "update the gateway" with no path is not ready for review: most blocking findings are wrong assumptions about code the plan never read.
+- The user has said they want this built. A plan they are still weighing up gets no Codex pass: in the ledgers behind this rule, three plans took 3 or 4 passes each and were then parked.
 - Skip on T3 projects unless the user asks.
 
 ## Procedure
@@ -51,13 +52,13 @@ A pass is one Codex review of the plan. After each pass, once step 3 is done, ta
 |--------------|------|
 | Codex raised again a blocking finding you refuted in an earlier pass | Stop. The user decides |
 | Verdict `approve`, or no blocking finding in this pass was confirmed | Done. The plan is ready to dispatch |
-| N is 2 or more, and this pass has as many confirmed blocking findings as pass N-1, or more | Stop. The user decides |
-| N is 4 | Stop. The user decides |
-| None of the above | Revise the plan and run pass N+1 |
+| N is 1 | Revise the plan and run pass 2 |
+| N is 2, and a confirmed finding changes the design or the order of the work, or there are as many as in pass 1 and more than two | Stop. The plan is too big or not settled: propose how to split it into smaller plans, each with its own review. The user decides |
+| N is 2, otherwise | Fix them in the plan and dispatch. No pass 3 |
 
-Passes 3 and 4 are for plans where each review finds fewer real problems than the one before. A finding that comes back after you refuted it is a disagreement, and another pass will not settle it.
+Later passes keep finding things in a plan, about as many on pass 4 as on pass 3, and the gate reads the real code anyway. A finding that comes back after you refuted it is a disagreement, and another pass will not settle it.
 
-On a stop, present both positions with evidence, and the number of confirmed blocking findings in each pass. Record the user's decision and rationale in the plan. Never run a fifth pass.
+On a stop, present both positions with evidence, and the number of confirmed blocking findings in each pass. Record the user's decision and rationale in the plan. Never run a third pass.
 
 ## Security
 
