@@ -89,7 +89,7 @@ Production projects (T1) get more review at every level, and throwaway ones (T3)
 
 ### A different model checks the risky parts
 
-`codex-plan-review` sends a plan to OpenAI's Codex before any work starts. `codex-gate-review` sends it the real diff and the test output before a risky merge. Claude checks each finding against the code before acting on it, and the loop stops after four passes at most. If Codex is down, the review goes ahead without it and the record says so.
+`codex-plan-review` sends a plan to OpenAI's Codex before any work starts. `codex-gate-review` sends it the real diff and the test output before a risky merge. Claude checks each finding against the code before acting on it. A plan gets two passes at most and a gate gets four. If Codex is down, the review goes ahead without it and the record says so.
 
 ### Progress is written to a file
 

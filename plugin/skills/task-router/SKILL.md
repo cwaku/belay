@@ -66,23 +66,37 @@ Model names are family aliases: `sonnet`, `opus`, `fable`. Never write a version
 | L3 | review + phase-gate review | single review pass | spot-check |
 | L4 | review + phase gate + `codex-gate-review` + **human approval** | review + `codex-gate-review` + human approval | single review pass |
 
+An L1 or L2 task gets no review of its own when a later phase gate, whole-branch review or `codex-gate-review` will read its diff. The orchestrator reads the diff and runs the task's tests. The L1 and L2 rows are for work with no such gate after it.
+
+This ladder replaces the review steps of any skill that runs the plan. `superpowers:subagent-driven-development` says to never skip a task review and to end every fix round with a re-review: where this page calls for neither, do neither.
+
 Plan review (`codex-plan-review`): T1 always, T2 for multi-phase plans, T3 skip.
 
 Reviewer routing, by the term the ladder uses. A reviewer is a fresh subagent that did not write the work:
 
 | Ladder term | Model | Effort |
 |-------------|-------|--------|
-| "spot-check", and a re-review of a fix at any level, L4 included | `sonnet` | `medium` |
-| "review" or "single review pass" on an L1 to L3 task | `opus` | `high` |
+| "spot-check" | `sonnet` | `medium` |
+| "review" or "single review pass" on an L1 to L3 task, and the re-review of a risky fix | `opus` | `high` |
 | "phase gate" or whole-branch review, and the first review of an L4 task | `opus` | `xhigh` |
 
-A fix that rewrites a module or replaces a mechanism (the locking, a state machine) is new work: give it a first review at the task's level. In the ledgers behind this rule, an `opus` re-review of an L4 fix found a blocking problem 2 times in 13, both on rewrites.
+How a fix is checked depends on the fix, at every level:
+
+| Fix | Check |
+|-----|-------|
+| Rewrites a module or replaces a mechanism (the locking, a state machine) | It is new work: a first review at the task's level |
+| Risky: changes ordering or concurrency, auth, secrets, money, or how data is stored or deleted | `opus` re-review |
+| Anything else | No reviewer. The orchestrator reads the fix's diff against the finding and runs the tests that cover it |
+
+In the ledgers behind this rule, a `sonnet` re-review of a fix found a blocking problem 10 times in 132, and passed fixes that Codex then blocked. An `opus` one found something 43 times in 105.
 
 ## Step 4: Record and dispatch
 
 Record `level`, `route`, and `tier` in the task brief (or task list item) before dispatching, so routing is auditable. Pass `model` and `effort` explicitly on the Agent/Workflow call.
 
 Check each blocking finding from a reviewer against the code before acting on it: only a confirmed finding starts a fix wave, escalates a task or goes on the ledger.
+
+During a task, run the tests that cover the change. The full suite runs on the commit a gate reads, and again before the merge if code changed after that. A commit that only changes comments or docs doesn't need a rerun. A test that fails and then passes with no change is flaky: record it and fix it as its own task, don't rerun the suite to get past it.
 
 After each review, add one line to the checkpoint's review ledger: task type, level, reviewer route, number of confirmed blocking findings.
 
