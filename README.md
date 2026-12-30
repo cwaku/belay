@@ -50,7 +50,7 @@ In Claude Code:
 /plugin install belay@belay
 ```
 
-Then copy the four bullets in [`templates/CLAUDE.md`](templates/CLAUDE.md) into your `~/.claude/CLAUDE.md`. Claude picks a skill by its description, which works most of the time. A standing instruction is stronger, because it loads into every session.
+Then copy the bullets in [`templates/CLAUDE.md`](templates/CLAUDE.md) into your `~/.claude/CLAUDE.md`. Claude picks a skill by its description, which works most of the time. A standing instruction is stronger, because it loads into every session.
 
 You need:
 
@@ -117,7 +117,7 @@ The skills are instructions, so a session can skip one. Saying "use task-router"
 
 - **The reviewer comes from another model family.** A model reviewing its own family's work shares its blind spots.
 - **That reviewer is used at plans and gates only.** Running it on every task adds waiting without finding more.
-- **Review loops have a limit.** Two reviewers that disagree can go on forever. A third or fourth pass runs only while each one finds fewer real problems than the last. After that, you decide.
+- **Review loops have a limit.** Two reviewers that disagree can go on forever. A plan gets two passes. A gate gets a third or fourth only while the last one found something serious, and fewer problems than the one before. After that, you decide.
 - **No model versions are written down.** The skills say `sonnet` or `opus`, and the Codex model is looked up when it runs, so a new release needs no edit.
 - **There's no learned routing, queue, daemon or database.** The routing is a table you can read. If a piece of Belay is missing, you still have plain Claude Code.
 

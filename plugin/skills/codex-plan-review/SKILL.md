@@ -53,8 +53,8 @@ A pass is one Codex review of the plan. After each pass, once step 3 is done, ta
 | Codex raised again a blocking finding you refuted in an earlier pass | Stop. The user decides |
 | Verdict `approve`, or no blocking finding in this pass was confirmed | Done. The plan is ready to dispatch |
 | N is 1 | Revise the plan and run pass 2 |
-| N is 2, with fewer confirmed blocking findings than pass 1 | Fix them in the plan and dispatch. No pass 3 |
-| N is 2, with as many as pass 1, or more | Stop. The plan is too big or not settled: propose how to split it into smaller plans, each with its own review. The user decides |
+| N is 2, and a confirmed finding changes the design or the order of the work, or there are as many as in pass 1 and more than two | Stop. The plan is too big or not settled: propose how to split it into smaller plans, each with its own review. The user decides |
+| N is 2, otherwise | Fix them in the plan and dispatch. No pass 3 |
 
 Later passes keep finding things in a plan, about as many on pass 4 as on pass 3, and the gate reads the real code anyway. A finding that comes back after you refuted it is a disagreement, and another pass will not settle it.
 

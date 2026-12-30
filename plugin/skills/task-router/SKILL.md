@@ -68,7 +68,7 @@ Model names are family aliases: `sonnet`, `opus`, `fable`. Never write a version
 
 An L1 or L2 task gets no review of its own when a later phase gate, whole-branch review or `codex-gate-review` will read its diff. The orchestrator reads the diff and runs the task's tests. The L1 and L2 rows are for work with no such gate after it.
 
-This ladder replaces the review steps of any skill that runs the plan. `superpowers:subagent-driven-development` says to never skip a task review and to end every fix round with a re-review: where this page calls for neither, do neither.
+This ladder replaces the review steps of any skill that runs the plan. `superpowers:subagent-driven-development` says to never skip a task review and to end every fix round with a re-review: where this page calls for neither, do neither. Always keep that skill's final whole-branch review: L1 and L2 tasks rely on it.
 
 Plan review (`codex-plan-review`): T1 always, T2 for multi-phase plans, T3 skip.
 
@@ -90,13 +90,15 @@ How a fix is checked depends on the fix, at every level:
 
 In the ledgers behind this rule, a `sonnet` re-review of a fix found a blocking problem 10 times in 132, and passed fixes that Codex then blocked. An `opus` one found something 43 times in 105.
 
+A task gets two re-reviews at most. If the second still finds a confirmed blocking problem, stop: the user decides.
+
 ## Step 4: Record and dispatch
 
 Record `level`, `route`, and `tier` in the task brief (or task list item) before dispatching, so routing is auditable. Pass `model` and `effort` explicitly on the Agent/Workflow call.
 
 Check each blocking finding from a reviewer against the code before acting on it: only a confirmed finding starts a fix wave, escalates a task or goes on the ledger.
 
-During a task, run the tests that cover the change. The full suite runs on the commit a gate reads, and again before the merge if code changed after that. A commit that only changes comments or docs doesn't need a rerun. A test that fails and then passes with no change is flaky: record it and fix it as its own task, don't rerun the suite to get past it.
+During a task, run the tests that cover the change. The full suite runs before the first pass of a gate, and again before the merge if code changed after that. Between gate passes, run the tests that cover the fixes. A commit that only changes comments or docs doesn't need a rerun. A test that fails and then passes with no change is flaky: record it and fix it as its own task, don't rerun the suite to get past it.
 
 After each review, add one line to the checkpoint's review ledger: task type, level, reviewer route, number of confirmed blocking findings.
 
